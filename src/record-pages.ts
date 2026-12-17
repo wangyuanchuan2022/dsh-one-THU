@@ -5,6 +5,7 @@ import { check, UnverifiedList, ServiceVerification, ServiceClosed } from './inp
 import type { Portal } from './portal.ts'
 import { usesServicePage, type RecordName, type Sheet } from './record-types.ts'
 import { pageRules, type ServiceRule } from './service-rules.ts'
+import { logicalUrl, serviceRoot } from './webvpn.ts'
 
 const fixedFields: Partial<Record<RecordName, string>> = {
   当前借阅:
@@ -44,19 +45,20 @@ function allowed(url: URL) {
     !url.username &&
     !url.password &&
     url.hostname.endsWith('.tsinghua.edu.cn') &&
+    url.hostname !== 'webvpn.tsinghua.edu.cn' &&
     url.hostname !== 'id.tsinghua.edu.cn'
   )
 }
 // Only a known information tab or the academic list query, never a row action.
 async function selectList(page: Page, name: RecordName, signal: AbortSignal) {
-  if (name === '开放交流时间' && new URL(page.url()).origin === 'https://zhjw.cic.tsinghua.edu.cn') {
+  if (name === '开放交流时间' && logicalUrl(new URL(page.url())).origin === 'https://zhjw.cic.tsinghua.edu.cn') {
     // The academic service initially shows the department filters and an unpopulated header.
     const query = page.locator('form a:visible').filter({ hasText: /^\s*查询\s*$/ })
     if (
       (await query.count()) === 1 &&
       (await query.evaluate(
-        (el) =>
-          location.origin === 'https://zhjw.cic.tsinghua.edu.cn' &&
+        (el, root) =>
+          (location.origin + location.pathname + '/').startsWith(root) &&
           document.title.includes('开放交流') &&
           !document.querySelector('input[type=password]') &&
           !el.querySelector('button,input') &&
@@ -67,13 +69,14 @@ async function selectList(page: Page, name: RecordName, signal: AbortSignal) {
               Array.from(t.rows[0].cells, (c) => c.innerText.replace(/\s/g, '')).join('/') ===
                 '院系/教师/时间/主题/预约',
           ),
+        serviceRoot(new URL(page.url()), 'https://zhjw.cic.tsinghua.edu.cn'),
       ))
     )
       await query.click({ timeout: 3000, signal })
     return
   }
   const library = name === '当前借阅' || name === '预约到书'
-  if (library && new URL(page.url()).origin === 'https://discover.lib.tsinghua.edu.cn') {
+  if (library && logicalUrl(new URL(page.url())).origin === 'https://discover.lib.tsinghua.edu.cn') {
     const sso = page.locator('.login_btn.unify button:visible').filter({ hasText: /^\s*统一认证\s*$/ })
     const active = page.locator('.my-lib-tab-item.on:visible')
     await sso
@@ -84,7 +87,7 @@ async function selectList(page: Page, name: RecordName, signal: AbortSignal) {
       .catch((e) => {
         if (e.name !== 'TimeoutError') throw e
       })
-    const current = new URL(page.url())
+    const current = logicalUrl(new URL(page.url()))
     if (
       current.origin === 'https://discover.lib.tsinghua.edu.cn' &&
       current.pathname === '/login' &&
@@ -101,25 +104,23 @@ async function selectList(page: Page, name: RecordName, signal: AbortSignal) {
     }
     if (name === '当前借阅' && (await active.filter({ hasText: /当前借阅/ }).count()) === 1) return
   }
-  if (
-    name === 'SRT' &&
-    new URL(page.url()).hostname === 'zhjw.cic.tsinghua.edu.cn' &&
-    allowed(new URL(page.url()))
-  ) {
+  const url = logicalUrl(new URL(page.url()))
+  if (name === 'SRT' && url.hostname === 'zhjw.cic.tsinghua.edu.cn' && allowed(url)) {
     const link = page.locator('.menu > a:visible').filter({ hasText: /^\s*当前项目\s*$/ })
     if (
       (await link.count()) === 1 &&
-      (await link.evaluate((el) => {
-        const href = new URL((el as HTMLAnchorElement).href, location.href)
+      (await link.evaluate((el, { root, base }) => {
+        if (!(location.origin + location.pathname + '/').startsWith(root)) return false
+        const href = new URL(el.getAttribute('href') || '', base)
         return (
           !el.closest('form') &&
           !el.classList.contains('focused') &&
           !href.username &&
           !href.password &&
-          href.origin === location.origin &&
+          href.origin === new URL(base).origin &&
           href.pathname === '/s_srt.v_srt_xslx_dqxx.do'
         )
-      }))
+      }, { root: serviceRoot(new URL(page.url()), url.origin), base: url.origin + url.pathname }))
     ) {
       await link.click({ timeout: 3500, signal })
     }
@@ -131,7 +132,6 @@ async function selectList(page: Page, name: RecordName, signal: AbortSignal) {
       ? ['当前借阅', '在借图书', '借阅列表']
       : []
   if (!labels.length) return
-  const url = new URL(page.url())
   if (
     !allowed(url) ||
     ((name === '当前借阅' || name === '预约到书') && url.hostname !== 'discover.lib.tsinghua.edu.cn')
@@ -150,7 +150,7 @@ async function selectList(page: Page, name: RecordName, signal: AbortSignal) {
       if (e.name !== 'TimeoutError') throw e
     })
   signal.throwIfAborted()
-  if ((await target.count()) !== 1 || new URL(page.url()).origin !== url.origin) return
+  if ((await target.count()) !== 1 || logicalUrl(new URL(page.url())).origin !== url.origin) return
   if (
     await target.evaluate(
       (el) =>
@@ -165,7 +165,7 @@ async function selectList(page: Page, name: RecordName, signal: AbortSignal) {
 }
 async function visibleFrame(frame: Frame, page: Page, origin: string) {
   for (let current: Frame | null = frame; current; current = current.parentFrame()) {
-    if (new URL(current.url(), page.url()).origin !== origin) return false
+    if (logicalUrl(new URL(current.url(), page.url())).origin !== origin) return false
     if (current === page.mainFrame()) return true
     const element = await current.frameElement()
     try {
@@ -178,8 +178,8 @@ async function visibleFrame(frame: Frame, page: Page, origin: string) {
 }
 const invoiceColumns = ['开票日期', '项目', '类型', '金额']
 async function invoiceList(page: Page, signal: AbortSignal): Promise<Sheet> {
-  const result = await page.evaluate(async () => {
-    if (location.origin !== 'https://dzpj.tsinghua.edu.cn') return
+  const result = await page.evaluate(async (root) => {
+    if (!(location.origin + location.pathname + '/').startsWith(root)) return
     const response = await fetch('/invoiceSys/getList.do', {
       method: 'POST',
       headers: {
@@ -253,7 +253,7 @@ async function invoiceList(page: Page, signal: AbortSignal): Promise<Sheet> {
       rows.push([date, item, safe(row.inv_typeStr), amount])
     }
     return { rows, skipped }
-  })
+  }, serviceRoot(new URL(page.url()), 'https://dzpj.tsinghua.edu.cn'))
   signal.throwIfAborted()
   if (result === 'verification')
     throw new ServiceVerification('电子票据系统需要单独验证，请在「电子发票(票据)下载」入口核对授权。')
@@ -285,13 +285,13 @@ async function invoicePage(page: Page, signal: AbortSignal, timeout: number): Pr
   } catch (error) {
     if (!(error instanceof UnverifiedList)) throw error
     const end = Date.now() + Math.min(timeout, 3200)
-    while (Date.now() < end && new URL(page.url()).origin === origin) {
+    while (Date.now() < end && logicalUrl(new URL(page.url())).origin === origin) {
       signal.throwIfAborted()
       for (const frame of page.frames().slice(0, 8)) {
         if (!(await visibleFrame(frame, page, origin))) continue
         const rows = await frame
-          .evaluate((expected) => {
-            if (location.origin !== expected || document.querySelector('input[type=password]')) return []
+          .evaluate((root) => {
+            if (!(location.origin + location.pathname + '/').startsWith(root) || document.querySelector('input[type=password]')) return []
             const visible = (el: Element) =>
               el.getClientRects().length && getComputedStyle(el).visibility === 'visible'
             const rows: string[][] = []
@@ -322,11 +322,11 @@ async function invoicePage(page: Page, signal: AbortSignal, timeout: number): Pr
               rows.push([date, item, '', amount])
             }
             return rows
-          }, origin)
+          }, serviceRoot(new URL(frame.url()), origin))
           .catch((e) => {
             if (!/context was destroyed|detached/i.test(String(e))) throw e
           })
-        if (rows?.length && new URL(page.url()).origin === origin)
+        if (rows?.length && logicalUrl(new URL(page.url())).origin === origin)
           return {
             source: '校方电子票据 · 可见清单',
             columns: invoiceColumns,
@@ -344,6 +344,7 @@ async function invoicePage(page: Page, signal: AbortSignal, timeout: number): Pr
 // a hidden column, or a form control value across the browser boundary.
 function extract({
   origin,
+  root,
   fields,
   required,
   name,
@@ -351,13 +352,14 @@ function extract({
   label,
 }: {
   origin: string
+  root: string
   fields: string[]
   required: string[]
   name: RecordName
   rule?: ServiceRule
   label: string
 }) {
-  if (location.origin !== origin || document.querySelector('input[type=password]')) return
+  if (!(location.origin + location.pathname + '/').startsWith(root) || document.querySelector('input[type=password]')) return
   const visible = (el: Element) =>
     el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible'
   const text = (el: Element) => (visible(el) ? (el as HTMLElement).innerText.trim().replace(/\s+/g, ' ') : '')
@@ -375,7 +377,7 @@ function extract({
     !/(https?:|@|\d{9}|1[3-9]\d[ -]?\d{4}[ -]?\d{4}|证件|身份证|银行卡|密码|病历|诊断|处方|验证码|[\u202a-\u202e\u2066-\u2069])/i.test(
       s,
     )
-  if (name === '门户待办' && location.origin === 'https://info.tsinghua.edu.cn') {
+  if (name === '门户待办' && origin === 'https://info.tsinghua.edu.cn') {
     const panel = Array.from(document.querySelectorAll('.dbsx:not(.news)')).find(
       (el) => visible(el) && Array.from(el.querySelectorAll('.hdrc')).some((h) => text(h) === '待办事项'),
     )
@@ -439,7 +441,7 @@ function extract({
       .normalize('NFKC')
       .replace(/\s/g, '')
       .replace(/[:：]$/, '')
-  const academic = location.hostname === 'zhjw.cic.tsinghua.edu.cn'
+  const academic = new URL(origin).hostname === 'zhjw.cic.tsinghua.edu.cn'
   if (rule && name === '小班辅导' && origin === 'https://tutor.learning.tsinghua.edu.cn') {
     // The time cell is free text, sometimes containing contact details. Never
     // forward raw remarks or names of people/classes from the second list.
@@ -663,7 +665,7 @@ function extract({
       if (table.querySelector('[aria-busy=true],.el-loading-mask:not([style*="display: none"])')) continue
       const emptyLoans =
         name === '当前借阅' &&
-        location.origin === 'https://discover.lib.tsinghua.edu.cn' &&
+        origin === 'https://discover.lib.tsinghua.edu.cn' &&
         loanTabs.length === 1 &&
         columns.includes('借阅日期') &&
         columns.includes('到期日期') &&
@@ -680,7 +682,7 @@ function extract({
         Array.from(table.querySelectorAll('tbody.yui-dt-message td.yui-dt-empty')).some(visible)
       const emptyRecognition =
         name === '公派境外修读课程认定' &&
-        location.origin === 'https://thos.tsinghua.edu.cn' &&
+        origin === 'https://thos.tsinghua.edu.cn' &&
         ['认定清华课程号', '认定清华课程名', '认定清华学分'].every((k) => columns.includes(k)) &&
         !more &&
         lines.length === i + 2 &&
@@ -704,7 +706,7 @@ function extract({
   if (
     rule &&
     (name === '课程替代' || name === '缓考申请') &&
-    location.origin === 'https://thos.tsinghua.edu.cn' &&
+    origin === 'https://thos.tsinghua.edu.cn' &&
     Array.from(document.querySelectorAll('h1,h2,h3,span,div')).some(
       (e) => text(e).length < 48 && text(e).includes('申请表'),
     )
@@ -745,7 +747,7 @@ export async function visibleSheet(
     let currentEmpty: string | undefined
     let currentClosed: string | undefined
     reason = undefined
-    const url = new URL(page.url())
+    const url = logicalUrl(new URL(page.url()))
     if (
       name === '学费发票' &&
       url.origin === 'https://dzpj.tsinghua.edu.cn' &&
@@ -755,7 +757,7 @@ export async function visibleSheet(
         if (e.name !== 'TimeoutError') throw e
       })
       signal.throwIfAborted()
-      if (new URL(page.url()).origin === url.origin) return invoicePage(page, signal, timeout)
+      if (logicalUrl(new URL(page.url())).origin === url.origin) return invoicePage(page, signal, timeout)
     }
     if (
       allowed(url) &&
@@ -763,14 +765,18 @@ export async function visibleSheet(
       ((name !== '当前借阅' && name !== '预约到书') || url.hostname === 'discover.lib.tsinghua.edu.cn')
     ) {
       for (const frame of page.frames().slice(0, 10)) {
-        const frameURL = new URL(frame.url(), url)
+        const frameURL = logicalUrl(new URL(frame.url(), url))
         if (!allowed(frameURL) || !(await visibleFrame(frame, page, url.origin))) continue
         const data = await frame
-          .evaluate(extract, { origin: url.origin, fields, required, name, rule, label })
+          .evaluate(extract, {
+            origin: url.origin,
+            root: serviceRoot(new URL(frame.url()), url.origin),
+            fields, required, name, rule, label,
+          })
           .catch((e) => {
             if (!/context was destroyed|detached/i.test(String(e))) throw e
           })
-        if (data && new URL(page.url()).origin === url.origin) {
+        if (data && logicalUrl(new URL(page.url())).origin === url.origin) {
           if (typeof data === 'string') {
             if (data === 'closed') {
               if (closedFrame === frame.url())
@@ -815,7 +821,7 @@ export async function visibleSheet(
     closedFrame = currentClosed
     await page.waitForTimeout(300)
   } while (Date.now() < end)
-  const url = new URL(page.url())
+  const url = logicalUrl(new URL(page.url()))
   if (
     url.hostname === 'id.tsinghua.edu.cn' ||
     (url.origin === 'https://discover.lib.tsinghua.edu.cn' && url.pathname === '/login') ||

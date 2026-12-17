@@ -118,6 +118,7 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 | 测试 | 覆盖 | 隔离方式 |
 | --- | --- | --- |
 | `tests/standalone.test.mjs` | 构建产物、运行依赖、统一登录提示与参数白名单 | 离线，无登录态 |
+| `tests/webvpn.test.mjs` | WebVPN 封装地址还原、认证后的 INFO 状态识别、封装页内读取与门户目录 | 离线 Chrome 与合成响应 |
 | `tests/handoff.test.mjs` | 门户登录标记、补充验证、异步余额、座位重连上限、研讨间部分失败、体育网页只读查询 | 离线 Chrome 和合成响应 |
 | `tests/sports.test.mjs` | 已展开菜单、多馆、游泳、跨日期、回查余量、已满、停用日期、网页受限、迟到响应、拒绝与重复取消 | 无头 Chrome 的离线单页应用和合成订单 |
 | `tests/pingpong.test.mjs` | 首次请求失败、延迟子菜单、两批球台、场次换号、权限失败、目录入口、交接保留、网球跨页 | 离线 Chrome 与合成数据，校方按钮如被误点会触发测试失败 |
@@ -148,6 +149,7 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 - `npm test` 共 131 项全部通过（使用本机 Chrome，隔离数据目录）。
 - `npm pack` 后设置 `DSH_BIN` 运行 `npm run smoke`、`npm run chat`、`npm run chat:sport`、`npm run chat:pingpong` 均通过。
 - 不带 `DSH_BIN`、仅把匹配版本的 `dsh` 放在 PATH 上再运行 `npm run chat`，可由 `tests/smoke.mjs` 自动定位并启动 DSH。
+- 2026-12-17 追加 WebVPN 登录识别验收：使用本机保存的校园资料副本，确认 INFO 已认证页面的实际地址为 `https://webvpn.tsinghua.edu.cn/https/.../f/info/gxfw_fg/common/index`，页面内 `vpn_get_obj(window,'location',1)` 返回 `https://info.tsinghua.edu.cn/f/info/gxfw_fg/common/index`，已认证页面含 `#logout` 元素且无密码输入框。新增 `tests/webvpn.test.mjs` 覆盖封装地址解包、认证状态识别和封装页内读取。未修改个人资料；该副本随后因会话过期回到统一认证页，本次未提交任何学校业务。
 - DSH 0.3.0-rc.2 下 `smoke`、`chat`、`chat:sport`、`chat:pingpong` 同样通过。0.3.0 将工具注册表的 `schemas()` 改为 `getAll()`，窄屏下左侧栏退场动画也更慢；`tests/smoke.mjs` 的探针与窄屏断言已分别兼容这两种行为。
 
 测试生成的文件位于 `.smoke/`，不随插件发布。更新文档截图时使用 `smoke` 产生的 `desktop.png`、`agenda.png` 和 `chat` 产生的 `approval.png`，分别保存到 `docs/images/panel.png`、`docs/images/agenda.png` 和 `docs/images/approval.png`。球台截图由 `chat:pingpong` 生成，将 `courts.png` 保存到 `docs/images/courts.png`。确认只含测试数据，更新截图后重新打包。

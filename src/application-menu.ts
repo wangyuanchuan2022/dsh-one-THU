@@ -1,6 +1,7 @@
 import type { Page } from 'playwright'
 import { check, LoginRequired, Notice } from './input.ts'
 import { schoolAddress, type Service } from './directory.ts'
+import { logicalUrl } from './webvpn.ts'
 
 export const dashboard = 'https://info.tsinghua.edu.cn/f/info/gxfw_fg/common/index'
 const unavailable = '未能读取 INFO 应用导航，请在校园窗口检查登录及门户页面。'
@@ -9,7 +10,7 @@ const stalled = '校方尚未显示跳转结果，请在校园窗口检查访问
 
 // INFO switches to a role-specific route when 应用导航 loads.
 function onPortal(page: Page) {
-  const url = new URL(page.url())
+  const url = logicalUrl(new URL(page.url()))
   return (
     url.origin === new URL(dashboard).origin &&
     (url.origin + url.pathname === dashboard ||
@@ -63,10 +64,12 @@ export async function follow(page: Page, target: Service, signal: AbortSignal, t
   const item = group.locator(':scope > dd > a > span:visible').filter({ hasText: exact(target.name) })
   check((await item.count()) === 1 && onPortal(page), changed)
   signal.throwIfAborted()
-  const initial = page.url()
+  const initial = logicalUrl(new URL(page.url())).href
   const next = Promise.any([
     page.waitForEvent('popup', { timeout, signal }),
-    page.waitForURL((url) => url.href !== initial, { waitUntil: 'commit', timeout, signal }).then(() => page),
+    page
+      .waitForURL((url) => logicalUrl(url).href !== initial, { waitUntil: 'commit', timeout, signal })
+      .then(() => page),
   ]).catch(() => undefined)
   await item.click({ timeout, signal, noWaitAfter: true })
   const dest = await next
@@ -76,7 +79,7 @@ export async function follow(page: Page, target: Service, signal: AbortSignal, t
     await dest
       .waitForURL((url) => url.href !== 'about:blank', { waitUntil: 'commit', timeout, signal })
       .catch(() => {})
-  if (dest !== page && !page.isClosed() && page.url() === initial) await page.close().catch(() => {})
+  if (dest !== page && !page.isClosed() && logicalUrl(new URL(page.url())).href === initial) await page.close().catch(() => {})
   return dest
 }
 
@@ -102,7 +105,7 @@ export async function serviceWindow(home: Page, signal: AbortSignal, timeout: nu
       destination = await follow(page, target, signal, Math.min(timeout, 10000))
     }
     signal.throwIfAborted()
-    const url = new URL(destination.url())
+    const url = logicalUrl(new URL(destination.url()))
     check(/^https?:$/.test(url.protocol) && !url.username && !url.password, stalled)
     await destination.bringToFront()
     handedOff = true

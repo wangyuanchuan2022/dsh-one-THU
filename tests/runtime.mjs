@@ -32,6 +32,7 @@ await build({
       'school',
       'venues',
       'sports-page',
+      'webvpn',
     ]
       .map((n) => "export * from './src/" + n + ".ts'")
       .join('\n'),

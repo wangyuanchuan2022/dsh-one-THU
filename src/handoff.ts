@@ -2,6 +2,7 @@ import type { BrowserContext, Locator, Page } from 'playwright'
 import { check, ServiceVerification } from './input.ts'
 import type { Site } from './portal.ts'
 import type { CampusLogin } from './windows-login.ts'
+import { logicalUrl } from './webvpn.ts'
 
 export const prompts: Partial<Record<Site, string>> = {
   course: '本科选课需要本人验证。请在校园窗口完成选课系统认证，再重查。教务日程授权与选课分开。',
@@ -31,7 +32,7 @@ export async function requireUser(page: Page, site: Site, reason?: string): Prom
       (reason ?? prompts[site] ?? '该服务需要本人验证。') + ' 请点击「校园窗口」或使用 login 打开对应页面。',
     )
   }
-  if (site === 'room' && new URL(page.url()).origin === 'https://student.tsinghua.edu.cn') {
+  if (site === 'room' && logicalUrl(new URL(page.url())).origin === 'https://student.tsinghua.edu.cn') {
     // Use the official service guide (including the university's own QR code).
     // The signed-in web portal may still lack access to mobile reservations.
     const link = page
@@ -43,7 +44,7 @@ export async function requireUser(page: Page, site: Site, reason?: string): Prom
     const target = await link
       .evaluateAll((nodes) => (nodes.length === 1 ? (nodes[0] as HTMLAnchorElement).href : ''))
       .catch(() => '')
-    if (target && new URL(target).origin === 'https://student.tsinghua.edu.cn') {
+    if (target && logicalUrl(new URL(target)).origin === 'https://student.tsinghua.edu.cn') {
       if (
         !(await page
           .getByText(/微信小程序/)
@@ -68,7 +69,7 @@ export async function requireUser(page: Page, site: Site, reason?: string): Prom
 // Only activate the site's own SSO entry. Do not fill identity forms, enter
 // verification codes or accept terms. These all remain in the user's window.
 export async function enterService(site: Site, page: Page, origin: string, signal: AbortSignal) {
-  const here = () => new URL(page.url()).origin === origin
+  const here = () => logicalUrl(new URL(page.url())).origin === origin
   if (!here()) return
   signal.throwIfAborted()
   // An alternate signed-in header can replace the usual menu. This only shortens the
@@ -90,7 +91,7 @@ export async function enterService(site: Site, page: Page, origin: string, signa
     if (here() && (await enter.count()) === 1 && (await enter.isVisible())) {
       signal.throwIfAborted()
       await enter.click({ timeout: 4000 })
-      await page.waitForURL((u) => u.origin !== origin, { timeout: 2500 }).catch(() => {})
+      await page.waitForURL((u) => logicalUrl(u).origin !== origin, { timeout: 2500 }).catch(() => {})
     }
     return
   }
@@ -148,10 +149,13 @@ export async function enterService(site: Site, page: Page, origin: string, signa
   await button.click({ timeout: 4500 })
   if (site === 'learn')
     await page
-      .waitForURL((u) => u.origin !== origin || u.pathname.includes('/student/'), {
-        timeout: 8500,
-        waitUntil: 'domcontentloaded',
-      })
+      .waitForURL(
+        (u) => logicalUrl(u).origin !== origin || logicalUrl(u).pathname.includes('/student/'),
+        {
+          timeout: 8500,
+          waitUntil: 'domcontentloaded',
+        },
+      )
       .catch(() => {})
   if (site === 'card')
     await page
