@@ -27,10 +27,14 @@ export const campusTool = campusQuery.extend({
   keyword: z.string().trim().min(1).max(64).optional(),
   refresh: z.boolean().optional().describe('仅公开records刷新'),
   sync: z.boolean().optional().describe('services本人目录/calendar补查学期/部分records校内源'),
-  page: campusQuery.shape.page.describe('news/services/records 1–100'),
+  page: campusQuery.shape.page.describe('news/services/records/notices 1–100'),
+  noticeId: z.string().regex(/^[a-f0-9]{16}$/).optional().describe('notices 列表返回的公告标识，传入查正文'),
   libraries: z.array(libraryId).min(1).max(6).optional().describe('plan分馆1–6个'),
   sport: query.shape.keyword.describe('plan必填，如北体乒乓球'),
 })
+const noticeInput = campusTool
+  .pick({ courseId: true, noticeId: true, page: true })
+  .extend({ topic: z.literal('notices'), courseId: campusQuery.shape.courseId.unwrap() })
 const recordInput = campusTool
   .pick({
     keyword: true,
@@ -163,6 +167,7 @@ export function searchInput(input: unknown) {
 }
 export function studyInput(input: unknown) {
   const topic = (input as { topic?: unknown } | null)?.topic
+  if (topic === 'notices') return parse(noticeInput, input, '先用 courses 取 courseId，再用 notices 查列表。')
   if (topic === 'plan')
     return parse(
       planInput,
@@ -183,7 +188,7 @@ export function studyInput(input: unknown) {
     return data
   }
   const q = parse(campusQuery, input)
-  if (q.topic === 'homework' || q.topic === 'notices' || q.topic === 'files')
+  if (q.topic === 'homework' || q.topic === 'files')
     checkInput(q.courseId, '缺少 courseId，请先查询 courses 并沿用其 courseId。')
   if (q.topic === 'classrooms')
     checkInput(q.building, '缺少 building，请先查 buildings，取其 building 和 week 后查 classrooms。')
@@ -192,6 +197,34 @@ export function studyInput(input: unknown) {
     q.topic === 'classrooms' ? '空教室用 week、weekday 和 period 筛选，请去掉 date。' : '该查询不使用 date。',
   )
   return q
+}
+
+// Chat lists stay metadata-only. Only the requested notice enters the transcript.
+export function noticeResult(result: CampusResult, noticeId?: string, page = 1) {
+  const { entries, notes, ...coverage } = result
+  if (!noticeId) {
+    const start = (page - 1) * 60
+    checkInput(!start || start < entries.length, '公告页码超出范围，请从第 1 页查询。')
+    return {
+      ...coverage, notes, total: entries.length, page,
+      entries: entries.slice(start, start + 60).map(({ kind, title, time, detail, noticeId }) =>
+        ({ kind, title, time, detail, noticeId })),
+      nextPage: start + 60 < entries.length ? page + 1 : undefined,
+      hint: entries.length ? '读正文请沿用 courseId，加目标 noticeId，正文从第 1 页开始。' : undefined,
+    }
+  }
+  const matches = entries.filter((entry) => entry.noticeId === noticeId)
+  checkInput(matches.length === 1, '公告未唯一匹配，请用同一 courseId 重查 notices 列表。')
+  const entry = matches[0]
+  const chars = Array.from(entry.body ?? '')
+  const start = (page - 1) * 4000
+  checkInput(!start || start < chars.length, '正文页码超出范围，请从第 1 页查询。')
+  return {
+    ...coverage, notes, total: 1, page,
+    entries: [{ ...entry, body: chars.slice(start, start + 4000).join('') || undefined }],
+    nextPage: start + 4000 < chars.length ? page + 1 : undefined,
+    incompleteSources: entry.bodyIssue ? ['网络学堂'] : coverage.incompleteSources,
+  }
 }
 
 export function readMessage(e: unknown) {

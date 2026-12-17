@@ -498,6 +498,15 @@
   min-width: 0;
   flex: 1 1 180px;
 }
+.ot-notice summary {
+  cursor: pointer;
+  margin-top: 6px;
+}
+.ot-notice p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
 .ot-line small,
 .ot-slot small {
   display: block;

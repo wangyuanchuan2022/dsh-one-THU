@@ -529,6 +529,15 @@ try {
             status: 400,
             json: { error: '请先点击「校园登录」，在学校统一认证窗口完成验证。', loginRequired: true },
           })
+        if (params.topic === 'courses')
+          return r.fulfill({ json: { notes: [], entries: [{ kind: '学堂', courseId: 'cs1', title: '测试课程' }] } })
+        if (params.topic === 'notices') {
+          assert.equal(params.courseId, 'cs1')
+          return r.fulfill({ json: { notes: [], entries: [
+            { kind: '公告', title: '调课', body: '周四调整\n<em>教室</em>' },
+            { kind: '公告', title: '图片', bodyIssue: '含图片，请在网络学堂查看原图。' },
+          ] } })
+        }
         if (params.topic === 'calendar') {
           assert.deepEqual(params, { topic: 'calendar', date: '2027-09-22', sync: true })
           return r.fulfill({
@@ -875,6 +884,15 @@ try {
     }
     assert.ok(Math.abs((await gateCenter()) - initialCenter) < 1, 'gate stays centered after login')
     await page.screenshot({ path: '.smoke/agenda.png' })
+    await button('网络学堂').click()
+    await button('公告').click()
+    const notice = page.locator('.ot-notice')
+    await notice.locator('summary').click()
+    assert.equal(await notice.locator('p').innerText(), '周四调整\n<em>教室</em>')
+    assert.equal(await notice.locator('em').count(), 0)
+    await page.getByText('含图片，请在网络学堂查看原图。').waitFor()
+    await notice.locator('summary').click()
+    assert.ok(await notice.locator('p').isHidden())
     // Supplemental dates should survive the round trip through the personal agenda.
     await button('周历校历').click()
     await calendarDate.fill('2027-09-22')

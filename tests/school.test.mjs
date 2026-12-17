@@ -83,6 +83,73 @@ test('course files, announcements and homework are read from the same course wit
   assert.equal(work.pending, true)
   assert.equal(work.time, '2026-12-16 16:00')
 })
+test('notices decode only course-scoped visible text and chat selects one stable notice across pages', async () => {
+  const encode = (html) => Buffer.from(html).toString('base64')
+  const long = '甲'.repeat(3999) + '🌟尾段'
+  const current = [
+    { ggid: 'a', bt: '调课', ggnr: encode('<p>周三 &amp; 周五<br>上午</p><script>secret</script><p hidden>secret</p><a href="secret">教室</a>') },
+    { ggid: 'b', bt: '图片', ggnr: encode('<img src="secret">') },
+    { ggid: 'c', bt: '损坏', ggnr: '/w==' },
+    { ggid: 'd', bt: '空公告' },
+    { wlkcid: 'another', bt: 'secret', ggnr: encode('secret') },
+  ]
+  const campus = campusWith({
+    async json(site, path) {
+      assert.equal(site, 'learn')
+      assert.match(path, /pageListXsby[WY]gq$/)
+      return { object: { aaData: path.endsWith('Wgq') ? current : [{ ggid: 'old', bt: '调课', ggnr: encode(long) }] } }
+    },
+  })
+  const request = { topic: 'notices', courseId: 'class1' }
+  const panel = await campus.query(request, signal)
+  assert.equal(panel.entries.length, 5)
+  assert.equal(panel.entries[0].body, '周三 & 周五\n上午\n教室')
+  assert.match(panel.entries[1].bodyIssue, /图片/)
+  assert.match(panel.entries[2].bodyIssue, /未取得/)
+  assert.match(panel.entries[3].bodyIssue, /未取得/)
+  assert.doesNotMatch(JSON.stringify(panel), /secret|ggnr|<script/)
+  let tool
+  lib.register({
+    effect() {},
+    tools: { register(t) { if (t.name === 'one_thu_campus') tool = t } },
+    connection: { fetch: { register() {} } },
+  }, { courses: { portal: {} } }, campus)
+  const ask = async (args) => JSON.parse(await tool.execute({ ...request, ...args }, { agent: {}, signal }))
+  const list = await ask({})
+  assert.equal(list.total, 5)
+  assert.doesNotMatch(JSON.stringify(list), /周三|尾段|secret/)
+  const { noticeId } = list.entries.at(-1)
+  assert.notEqual(noticeId, list.entries[0].noticeId)
+  current.reverse()
+  const first = await ask({ noticeId })
+  assert.equal(first.status, 'ok')
+  assert.equal(first.nextPage, 2)
+  assert.equal(first.entries.length, 1)
+  const last = await ask({ noticeId, page: 2 })
+  assert.equal(first.entries[0].body + last.entries[0].body, long)
+  assert.equal(last.nextPage, undefined)
+  assert.equal((await ask({ noticeId: list.entries[1].noticeId })).status, 'partial')
+  await assert.rejects(ask({ courseId: 'other', noticeId }), /未唯一匹配/)
+  await assert.rejects(ask({ noticeId, page: 3 }), /页码/)
+  await assert.rejects(ask({ topic: 'files', noticeId }), /参数/)
+})
+test('a malformed or oversized notice cannot obscure neighboring notices or leak encoded data', async () => {
+  const encoded = Buffer.from('公告正文').toString('base64')
+  const items = [
+    { ggnr: encoded + '!!' },
+    { ggnr: Buffer.from('甲'.repeat(32001)).toString('base64') },
+    { ggnr: encoded },
+  ]
+  const campus = campusWith({
+    async json(_, path) { return { resultList: path.endsWith('Wgq') ? items : [] } },
+  })
+  const { entries } = await campus.query({ topic: 'notices', courseId: 'class1' }, signal)
+  assert.equal(entries[0].body, undefined)
+  assert.match(entries[0].bodyIssue, /未取得/)
+  assert.equal(entries[1].body.length, 32000)
+  assert.match(entries[1].bodyIssue, /超过/)
+  assert.equal(entries[2].body, '公告正文')
+})
 test('optional course systems are queried only when selected and explicit submitted status is respected', async () => {
   const seen = []
   const campus = campusWith({

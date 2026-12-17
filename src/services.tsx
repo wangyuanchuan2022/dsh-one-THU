@@ -346,6 +346,13 @@ export function Services({ mode, active, connected, load }: Props) {
                 </small>
                 <b>{r.title}</b>
                 {(!agenda || display !== '极简') && r.detail && <p>{r.detail}</p>}
+                {r.body && (
+                  <details className="ot-notice">
+                    <summary>公告正文</summary>
+                    <p>{r.body}</p>
+                  </details>
+                )}
+                {r.bodyIssue && <small>{r.bodyIssue}</small>}
                 {agenda && display === '完整' && (
                   <small>
                     {r.kind === '作业'

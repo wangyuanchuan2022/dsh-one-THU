@@ -316,6 +316,9 @@ export class Campus {
                       time: minutes(resource.publishTime),
                       title: text(resource.title),
                       detail: join(resource.publisher, resource.important ? '重要' : ''),
+                      noticeId: resource.noticeId,
+                      body: resource.body,
+                      bodyIssue: resource.bodyIssue,
                     }
                   : {
                       kind: '课件',

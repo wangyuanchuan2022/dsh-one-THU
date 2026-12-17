@@ -93,6 +93,9 @@ export type CampusEntry = {
   detail: string
   pending?: boolean
   courseId?: string
+  noticeId?: string
+  body?: string
+  bodyIssue?: string
   building?: string
   week?: number
 }

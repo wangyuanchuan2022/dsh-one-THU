@@ -1,4 +1,5 @@
 import { beijingIso } from './shared.ts'
+import { createHash } from 'node:crypto'
 import { load } from 'cheerio/slim'
 import { z } from 'zod'
 import { recordsSchema, check, Notice, day, semester } from './input.ts'
@@ -60,6 +61,43 @@ export function learningTerms(response: any): Term[] {
   }
   return terms
 }
+// The list already carries ggnr as UTF-8 HTML in Base64. Do not open the detail
+// page (it can mark a notice read), fetch attachments or forward raw markup.
+function noticeBody(value: unknown) {
+  const unavailable = { bodyIssue: '未取得可读正文，请在网络学堂核对原公告。' }
+  if (typeof value !== 'string' || !value.trim()) return unavailable
+  if (value.length > 1024 * 1024) return { bodyIssue: '公告内容过大，请在网络学堂查看。' }
+  const encoded = value.replace(/\s/g, '').replaceAll('-', '+').replaceAll('_', '/')
+  const bytes = Buffer.from(encoded, 'base64')
+  // Buffer.from silently ignores non-alphabet characters. Reject corrupted bodies.
+  const canonical = bytes.toString('base64')
+  if (encoded !== canonical && encoded !== canonical.replace(/={1,2}$/, '')) return unavailable
+  let html: string
+  try {
+    html = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return unavailable
+  }
+  const $ = load(html)
+  $('script,style,noscript,template,form,input,textarea,iframe,object,embed,svg,[hidden],[aria-hidden=true]').remove()
+  $('[style]').filter((_, el) => /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test($(el).attr('style')!)).remove()
+  const images = $('img').length > 0
+  $('br,p,li,div,tr,h1,h2,h3,h4,h5,h6').after('\n')
+  $('td,th').after(' ')
+  const plain = $.root().text()
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ *\n[ \n]*/g, '\n')
+    .trim()
+  const issues = []
+  if (images) issues.push('含图片，请在网络学堂查看原图。')
+  if (!plain) return images ? { bodyIssue: issues.join('') } : unavailable
+  if (plain.length <= 32000) return { body: plain, bodyIssue: issues.join('') || undefined }
+  const chars = Array.from(plain)
+  if (chars.length > 32000) issues.push('正文超过 32000 字，余下内容请在网络学堂查看。')
+  return { body: chars.slice(0, 32000).join(''), bodyIssue: issues.join('') || undefined }
+}
+
 async function learning(portal: Portal, operation: string, id: unknown, signal: AbortSignal) {
   const get = (path: string, form?: Record<string, string>) =>
     portal.json('learn', '/b/' + path, signal, { csrf: true, form })
@@ -115,13 +153,21 @@ async function learning(portal: Portal, operation: string, id: unknown, signal: 
           iDisplayStart: offset,
           iDisplayLength: 100,
         })
-        for (const assignment of group)
+        for (const notice of group) {
+          if (notice.wlkcid != null && String(notice.wlkcid) !== course) continue
+          const title = name(notice.bt || notice.ggbt)
+          const publishTime = formatSchoolTime(notice.fbsjStr || notice.fbsj)
+          // Bind a selection to the course and notice, never its position in a changing list.
+          const noticeId = createHash('sha256')
+            .update(JSON.stringify([course, notice.ggid || notice.id || [title, publishTime, notice.ggnr]]))
+            .digest('hex').slice(0, 16)
           items.push({
-            title: name(assignment.bt || assignment.ggbt),
-            publisher: assignment.fbrxm,
-            publishTime: formatSchoolTime(assignment.fbsjStr || assignment.fbsj),
-            important: Number(assignment.sfqd) === 1,
+            noticeId, title, publishTime,
+            publisher: notice.fbrxm,
+            important: Number(notice.sfqd) === 1,
+            ...noticeBody(notice.ggnr),
           })
+        }
         if (group.length < 100) break
         if (offset === 400) return { rows: items, complete: false }
       }

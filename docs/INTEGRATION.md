@@ -169,7 +169,8 @@ Host 先生成预览，向 `ctx.approval.request` 传入当前 `agent`、`callId
 | `plan` | 仅对话。必传目标 `date`、分馆数组 `libraries` 和运动或场馆 `sport`。可选 `rain`、`oj`。只读，不生成操作引用 |
 | `agenda` | `date` 为七天起始日，默认今天。`calendar` 标注起始日所在周，`notes` 列出与这七天相交的校历事项。`rain`、`oj` 为可选布尔值。部分来源失败写入 `notes`，未知截止时间的待交项仍保留 |
 | `courses` | 当前学期网络学堂课程，每行包含 `courseId` |
-| `homework`、`notices`、`files` | 用 `courseId` 查询作业、公告或课件摘要 |
+| `homework`、`files` | 用 `courseId` 查询作业或课件摘要 |
+| `notices` | 先传 `courseId` 查公告列表，每页 60 条。读正文时沿用 `courseId`，加选中条目的 `noticeId`。正文在 `entries[0].body`，每页最多 4000 字。两种查询的 `page` 都从 1 开始，按 `nextPage` 继续。遇到 `bodyIssue` 须说明图片、缺失或截断等限制 |
 | `rain`、`oj` | 按需查询作业。雨课堂上限 20 门、每门 200 条活动。作业使用练习详情，试卷使用封面，按课程和任务区分。每次最多读取 60 个不同状态，单次超时 6 秒，连续 3 次错误后停止补查。日程只补查窗口内和没有截止日期的任务。OJ 上限 40 个作业。`pending` 包含部分完成和状态待核对的记录，不能直接解释为未交 |
 | `card` | `threshold` 范围 0–99999，默认 20。`low` 是余额严格低于预警线的结果 |
 | `electricity`、`network`、`news` | 宿舍剩余电量、校园网摘要、新闻。新闻可传 `page` 1–100 |
