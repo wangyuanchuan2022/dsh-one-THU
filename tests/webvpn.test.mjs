@@ -25,6 +25,24 @@ test('WebVPN wrapper URLs recover the original campus origin and path', () => {
   assert.equal(lib.logicalUrl(new URL('https://webvpn.tsinghua.edu.cn/https/nothex/x')).href, 'https://webvpn.tsinghua.edu.cn/https/nothex/x')
 })
 
+test('only the HTTPS WebVPN gateway can wrap a campus URL', () => {
+  for (const url of [
+    infoWrap.replace('https:', 'http:'),
+    infoWrap.replace('.cn/', '.cn:8443/'),
+    infoWrap.replace('https://', 'https://user@'),
+    infoWrap.replace('.cn/', '.cn.invalid/'),
+  ]) assert.equal(lib.logicalUrl(new URL(url)).href, url)
+})
+
+test('a WebVPN service root covers its API but excludes other tunnels on the same gateway', () => {
+  const origin = 'https://info.tsinghua.edu.cn'
+  const root = lib.serviceRoot(new URL(infoWrap), origin)
+  assert.ok(infoApiWrap.startsWith(root))
+  assert.equal(idWrap.startsWith(root), false)
+  assert.throws(() => lib.serviceRoot(new URL(idWrap), origin), /origin changed/)
+  assert.equal(lib.serviceRoot(new URL(origin + '/index'), origin), origin + '/')
+})
+
 // Stand-in for the WebVPN client script: exposes the unwrapped location and
 // rewrites logical site requests to the wrapped path, as the school page does.
 const wrapperScript = `<script>
@@ -86,6 +104,49 @@ test('a WebVPN-wrapped authenticated INFO page is recognized as connected', asyn
   const data = await portal.json('home', '/b/info/gxfw_fg/common/deadline/list', s, { csrf: true })
   assert.deepEqual(data.object.dataList, [])
   assert.equal(apiCalls, 1)
+})
+
+test('page-provided WebVPN metadata cannot change which portal is authenticated', async (t) => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  t.after(() => browser.close())
+  const ctx = await browser.newContext({ offline: true, serviceWorkers: 'block' })
+  const portal = new lib.Portal({ queryTimeoutMs: 5000, browser: 'chrome' })
+  portal.browser = browser
+  portal.context = ctx
+  const home = await ctx.newPage()
+  portal.tabs.set('home', Promise.resolve(home))
+  const signal = AbortSignal.timeout(15000)
+  await ctx.route('**/*', (route) => route.fulfill({
+    contentType: 'text/html;charset=utf-8',
+    body: wrapperScript + '<div id="logout">退出</div>',
+  }))
+  for (const url of [
+    'https://example.invalid/',
+    'https://webvpn.tsinghua.edu.cn/login',
+    idWrap,
+    infoWrap.replace('https:', 'http:'),
+    infoWrap.replace('.cn/', '.cn:8443/'),
+  ]) {
+    await home.goto(url)
+    // Chrome may upgrade the HTTP case to HTTPS before our offline route runs.
+    const upgraded = url.startsWith('http:') && home.url() === infoWrap
+    assert.equal((await portal.status(signal)).connected, upgraded, home.url())
+  }
+  await home.goto(infoWrap)
+  assert.equal((await portal.status(signal)).connected, true)
+  await home.evaluate(() => document.body.append(Object.assign(document.createElement('input'), { type: 'password' })))
+  assert.equal((await portal.status(signal)).connected, false)
+  await home.goto('https://info.tsinghua.edu.cn/')
+  await home.evaluate(() => { window.vpn_get_obj = () => ({ origin: 'https://example.invalid', pathname: '/' }) })
+  assert.equal((await portal.status(signal)).connected, true)
+
+  // Only the direct ID form may enter the credential flow.
+  const form = '/do/off/ui/auth/login/form/test'
+  for (const url of [idWrap.replace('/do/off/ui/auth/login/checkSingle', form), 'https://id.tsinghua.edu.cn' + form]) {
+    await home.goto(url)
+    await home.setContent('<form><input id="i_user" type="text"><input id="i_pass" type="password"><a class="btn btn-primary">登录</a></form>')
+    assert.equal(await home.locator('#i_user').evaluate(lib.nativeLogin, 'suggest'), url.startsWith('https://id.'))
+  }
 })
 
 test('a wrapped application menu still yields the portal entries', async (t) => {

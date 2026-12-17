@@ -12,7 +12,7 @@ import {
 import { BrowserProfile } from './browser-profile.ts'
 import { windowsLogin, type CampusLogin } from './windows-login.ts'
 import { dashboard, serviceWindow } from './application-menu.ts'
-import { logicalUrl } from './webvpn.ts'
+import { logicalUrl, serviceRoot } from './webvpn.ts'
 import type { Service } from './directory.ts'
 import type { SportService } from './shared.ts'
 import { sportsPage, openSport, openSportService, type CourtTarget } from './sports-page.ts'
@@ -92,10 +92,9 @@ export const loggedOut = '校园尚未连接，请先点击「校园登录」。
 // The public welcome page shares the portal origin. Check authenticated UI.
 function portalVerified(target: string) {
   const { origin, pathname } = new URL(target)
-  // Inside a WebVPN-wrapped page location.origin names webvpn.tsinghua.edu.cn.
-  // The wrapper's vpn_get_obj exposes the original scheme, host and path;
-  // prefer it and fall back to the live location on direct sites.
+  // The gateway can supply the inner path. The host checks the actual URL separately.
   const logical = (() => {
+    if (location.origin !== 'https://webvpn.tsinghua.edu.cn') return location
     try {
       const read = (window as any).vpn_get_obj
       const found = typeof read === 'function' ? read(window, 'location', 1) : null
@@ -111,6 +110,9 @@ function portalVerified(target: string) {
   if (document.querySelector('a[href*="logout"],[aria-label="退出登录"],#logout')) return true
   return logical.pathname === pathname && /退\s*出|注\s*销/.test(document.body.innerText)
 }
+async function verifiedHome(page: Page) {
+  return (await page.evaluate(portalVerified, dashboard)) && matches('home', new URL(page.url()))
+}
 // Only retry the portal check across a document change. Never replay the login click.
 async function waitForPortal(page: Page, timeout: number, signal: AbortSignal) {
   const deadline = performance.now() + timeout
@@ -121,7 +123,7 @@ async function waitForPortal(page: Page, timeout: number, signal: AbortSignal) {
         signal,
       })
       await marker.dispose().catch(() => {})
-      return true
+      return matches('home', new URL(page.url()))
     } catch (error) {
       signal.throwIfAborted()
       if (page.isClosed() || (error instanceof Error && error.name === 'TimeoutError')) return false
@@ -142,20 +144,13 @@ async function loginReady(page: Page, signal: AbortSignal, chooser: boolean, win
   const state = await page
     .waitForFunction(
       (allowWindows) => {
-        const logical = (() => {
-          try {
-            return (window as any).vpn_get_obj?.(window, 'location', 1) || location
-          } catch {
-            return location
-          }
-        })()
         if (
-          logical.origin === 'https://info.tsinghua.edu.cn' &&
+          (location.origin === 'https://info.tsinghua.edu.cn' || location.origin === 'https://webvpn.tsinghua.edu.cn') &&
           document.querySelector('a[href*="logout"],[aria-label="退出登录"],#logout')
         )
-          return 'connected'
+          return 'check-portal'
         if (
-          logical.origin !== 'https://id.tsinghua.edu.cn' ||
+          location.origin !== 'https://id.tsinghua.edu.cn' ||
           performance.now() < (allowWindows ? 250 : 500)
         )
           return false
@@ -303,7 +298,7 @@ export class Portal {
       return false
     const pages = context.pages()
     const home = await this.tabs.get('home')
-    if (!home || !(await home.evaluate(portalVerified, dashboard))) return false
+    if (!home || !(await verifiedHome(home))) return false
     const managed = new Set(await Promise.all(this.tabs.values()))
     if (pages.some((page) => !managed.has(page) && page.url() !== 'about:blank')) return false
     const blank = await context.newPage()
@@ -640,7 +635,7 @@ export class Portal {
     check(!this.switching && !this.closing && !this.users && !this.signingIn, '请等当前校园操作结束。')
     // A status check could create the home tab and start a second, background attempt.
     const current = await this.tabs.get('home')
-    if (current && (await current.evaluate(portalVerified, dashboard).catch(() => false)))
+    if (current && (await verifiedHome(current).catch(() => false)))
       return this.status(signal)
     if (this.background) await this.changeMode(signal, 'login')
     this.onReset?.()
@@ -673,7 +668,7 @@ export class Portal {
       this.loginIssue = undefined
       const settings = maySignIn ? await this.profile.loginSettings() : undefined
       const enabled = settings?.autoLogin && !settings.loginPaused
-      const connected = await page.evaluate(portalVerified, dashboard).catch(() => false)
+      const connected = await verifiedHome(page).catch(() => false)
       const windows = !!enabled && !chooser && this.background && settings.windowsLogin
       this.onLoginStep?.(
         '恢复',
@@ -801,7 +796,7 @@ export class Portal {
           }
         : { connected: false, message: loggedOut }
     const page = await this.tab('home', signal, 'auth')
-    const verified = await page.evaluate(portalVerified, dashboard).catch(() => false)
+    const verified = await verifiedHome(page).catch(() => false)
     return {
       opened: true,
       connected: verified,
@@ -876,7 +871,7 @@ export class Portal {
         signal,
       })
       await this.restoreHome(page, signal)
-      return page.evaluate(portalVerified, dashboard).catch(() => false)
+      return verifiedHome(page).catch(() => false)
     }
     const renewal = run().finally(() => this.renewals.delete(page))
     this.renewals.set(page, renewal)
@@ -1185,17 +1180,10 @@ export class Portal {
     signal.addEventListener('abort', stop, { once: true })
     try {
       signal.throwIfAborted()
-      const request = () =>
+      const request = async () =>
         page.evaluate(
-          async ({ path, origin, opts, timeout, manualRedirect }) => {
-            const logical = (() => {
-              try {
-                return (window as any).vpn_get_obj?.(window, 'location', 1)?.origin || location.origin
-              } catch {
-                return location.origin
-              }
-            })()
-            if (logical !== origin) throw Error('origin changed')
+          async ({ path, origin, root, opts, timeout, manualRedirect }) => {
+            if (!(location.origin + location.pathname + '/').startsWith(root)) throw Error('origin changed')
             const target = new URL(path, origin)
             const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' }
             if (
@@ -1341,6 +1329,7 @@ export class Portal {
           },
           {
             origin,
+            root: serviceRoot(new URL(page.url()), origin),
             path,
             opts,
             timeout,
