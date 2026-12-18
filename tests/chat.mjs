@@ -66,7 +66,12 @@ Portal.prototype.json=async function(site,path){
         ? `
 import { chromium as mockChrome } from 'playwright'
 import { pingpong as mockSchool } from '${new URL('./pingpong-fixture.mjs', import.meta.url).href}'
-Portal.prototype.launch=async function(){
+// Only the chat's explicit temporary login gets an offline school session.
+// Restore the real no-profile check before the panel exercises logout.
+const launchCampus = Portal.prototype.launch
+Portal.prototype.launch=async function(signal, remember, headless){
+  if (headless || remember) return launchCampus.call(this, signal, remember, headless)
+  Portal.prototype.launch = launchCampus
   this.browser=await mockChrome.connect('${chrome?.wsEndpoint()}')
   this.context=await this.browser.newContext({offline:true,serviceWorkers:'block'})
   await mockSchool(this.context,'${day}',true)

@@ -219,12 +219,22 @@ try {
     page.off('response', trackStatus)
     console.log('Initial panel status visible', elapsed(), 'ms')
     await button('微积分').click()
-    const deniedQuery = page.waitForResponse(
-      (r) => r.url().endsWith('/api/plugins/one-thu/request') && r.request().method() === 'POST',
-    )
-    await button('查课').click()
-    await page.getByRole('alert').filter({ hasText: '请先点击' }).waitFor()
-    assert.equal((await deniedQuery).status(), 400)
+    async function expectLoginRequired(control, method) {
+      const denied = page.waitForResponse((r) => {
+        if (!r.url().endsWith('/api/plugins/one-thu/request') || r.request().method() !== 'POST') return false
+        const request = r.request().postDataJSON()
+        return request.method === method && (method !== 'query' || request.params.action === 'search')
+      })
+      await control.click()
+      const response = await denied
+      assert.equal(response.status(), 400, method)
+      const result = await response.json()
+      assert.equal(result.kind, 'portal', method + ' should require campus login')
+      assert.equal(result.loginRequired, true, method)
+      assert.match(result.error, /请先点击「校园登录」/)
+      await page.getByRole('alert').filter({ hasText: result.error }).waitFor()
+    }
+    await expectLoginRequired(button('查课'), 'query')
     async function chatAndBack() {
       await page.getByText('新会话', { exact: true }).first().click()
       await page.locator('.ot-panel').waitFor({ state: 'hidden' })
@@ -254,8 +264,7 @@ try {
     await serviceLink('打开清华大学图书馆（校方网站）').waitFor()
     await chatAndBack()
     assert.equal(await page.getByLabel('查找办事入口').inputValue(), '续借')
-    await serviceLink('打开清华大学图书馆（校方网站）').click()
-    await page.getByRole('alert').filter({ hasText: '校园登录' }).waitFor()
+    await expectLoginRequired(serviceLink('打开清华大学图书馆（校方网站）'), 'visit')
     await button('清空筛选').click()
     await button('毕业要求').click()
     await serviceLink('打开培养方案完成情况（学习）').waitFor()
