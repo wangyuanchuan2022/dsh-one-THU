@@ -271,6 +271,10 @@ test('a daily exam query accepts a wider school response but returns only that d
   const page = lib.pageSheet(semester, '考试安排', 1, '2027-01-09')
   assert.equal(page.events.length, page.rows.length)
   assert.equal(single.id, page.events[0].id)
+  assert.equal(single.sourceHash, page.events[0].sourceHash)
+  assert.match(single.sourceHash, /^[a-f0-9]{64}$/)
+  assert.equal(single.identity.needsVerification, true)
+  assert.equal(single.sourceId, undefined)
   assert.equal(single.interval.start, '09:00')
   assert.equal(single.id, lib.eventFacts('考试', '2027-01-09', '示例甲', '09:00', '11:00', '').id)
   assert.deepEqual(

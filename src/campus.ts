@@ -1,5 +1,14 @@
 import { z } from 'zod'
-import { buildingAt, eventFacts, factId, meterReading, quality, type MeterSample } from './facts.ts'
+import {
+  buildingAt,
+  checkOccurrences,
+  eventFacts,
+  factId,
+  identityHint,
+  meterReading,
+  quality,
+  type MeterSample,
+} from './facts.ts'
 import { beijing, beijingIso, markIncomplete, type CampusEntry, type CampusResult } from './shared.ts'
 import {
   recordsSchema,
@@ -241,16 +250,8 @@ export class Campus {
           }
           await part('课程', async () => {
             // The calendar can include adjacent days. Unknown dates must not create a free-time guarantee.
-            const events = recordsSchema.parse(await call('schedule', from, to)).filter((r) => {
-              if (day.safeParse(r.date).success) return r.date >= from && r.date <= to
-              result.scheduleIncomplete = true
-              return false
-            })
-            if (result.scheduleIncomplete) {
-              markIncomplete(result, '课程')
-              notes.push('部分教务日程日期缺失或无效，未计入本周，请核对校方日历。')
-            }
-            return events.map((r) => {
+            const schedule = recordsSchema.parse(await call('schedule', from, to))
+            const events = schedule.map((r) => {
               const kind = /个人|日程|自定义/.test(String(r.category))
                 ? '日程'
                 : /考试/.test(String(r.category))
@@ -265,6 +266,7 @@ export class Campus {
                   text(r.startTime),
                   text(r.endTime),
                   text(r.location),
+                  { occurrenceId: r.occurrenceId, courseNumber: r.courseNumber },
                 ),
                 title: text(r.courseName),
                 time: [text(r.date), text(r.startTime)].filter(Boolean).join(' '),
@@ -281,6 +283,18 @@ export class Campus {
                 ),
               }
             })
+            const visible = checkOccurrences(events).filter((_, index) => {
+              const date = schedule[index].date
+              if (day.safeParse(date).success) return date >= from && date <= to
+              result.scheduleIncomplete = true
+              return false
+            })
+            if (result.scheduleIncomplete) {
+              markIncomplete(result, '课程')
+              notes.push('部分教务日程日期缺失或无效，未计入本周，请核对校方日历。')
+            }
+            if (visible.some((event) => event.identity.needsVerification)) notes.push(identityHint)
+            return visible
           })
           await part('网络学堂', async () => {
             const courses = await call('courses')

@@ -184,6 +184,109 @@ test('building aliases, dated classrooms and recurrent IDs agree across tools wi
   await assert.rejects(study(query), /日期/)
   await assert.rejects(study({ ...query, weekday: 2 }), /weekday/)
 })
+test('a verified occurrence survives a room correction, rescheduling, aliases and retries', (t) => {
+  freeze(t)
+  const original = ['课程', date, '音乐课', '13:30', '15:05', '蒙民伟楼（艺教）212']
+  const occurrenceId = 'private-lesson-1'
+  const first = lib.eventFacts(...original, { occurrenceId })
+  assert.equal(first.id, lib.factId(...original.slice(0, 5), 'meng-minwei-arts', '212'))
+  assert.match(first.sourceId, /^thu-[a-f0-9]{16}$/)
+  assert.match(first.sourceHash, /^[a-f0-9]{64}$/)
+  const other = lib.eventFacts(...original, { occurrenceId: 'another-lesson' })
+  assert.notEqual(other.sourceId, first.sourceId)
+  assert.equal(other.sourceHash, first.sourceHash)
+  assert.deepEqual(first.identity, { basis: 'occurrenceId', needsVerification: false })
+  assert.doesNotMatch(JSON.stringify(first), /private-lesson/)
+  const retry = (changes) => lib.eventFacts(...Object.assign([...original], changes), { occurrenceId })
+  Date.now.mock.mockImplementation(() => Date.parse(date + 'T14:00:00+08:00'))
+  for (const changes of [{}, { 2: '换个标题' }, { 5: '蒙民伟楼(艺术教育中心) ２１２室' }]) {
+    const next = retry(changes)
+    assert.equal(next.sourceId, first.sourceId)
+    assert.equal(next.sourceHash, first.sourceHash)
+    assert.notEqual(next.interval.remainingMinutes, first.interval.remainingMinutes)
+  }
+  for (const changes of [
+    { 5: '蒙民伟楼（艺教）213' },
+    { 5: '六教212' },
+    { 1: '2026-12-18' },
+    { 3: '13:45' },
+    { 4: '15:15' },
+  ]) {
+    const next = retry(changes)
+    assert.equal(next.sourceId, first.sourceId)
+    assert.notEqual(next.id, first.id)
+    assert.notEqual(next.sourceHash, first.sourceHash)
+  }
+  assert.equal(lib.sameRoom(original[5], '蒙民伟楼(艺教)213'), false)
+  assert.equal(lib.sameRoom(original[5], '蒙民伟楼(艺术教育中心)212室'), true)
+  assert.equal(lib.sameRoom('六教', '六教6A101'), null)
+  assert.equal(lib.sameRoom('未知', '未知'), null)
+  assert.equal(retry({ 4: '' }).sourceHash, undefined)
+  assert.equal(retry({ 5: '' }).identity.needsVerification, true)
+  assert.equal(retry({ 5: '待定' }).identity.needsVerification, true)
+  for (const invalid of [undefined, '', 0, '000', 'null', ' ', {}, 2 ** 53]) {
+    const item = lib.eventFacts(...original, { occurrenceId: invalid })
+    assert.equal(item.sourceId, undefined)
+    assert.equal(item.identity.needsVerification, true)
+  }
+})
+test('agenda does not merge same-day names or trust unscoped and repeated calendar keys', async () => {
+  let rows = []
+  const { study } = fixture(
+    assert.fail,
+    new lib.Campus(async (op) => {
+      if (op === 'schedule') return rows
+      if (op === 'courses') return { rows: [] }
+      assert.fail(op)
+    }),
+  )
+  const read = () => study({ topic: 'agenda', date })
+  const row = { date, courseName: '音乐课', startTime: '13:30', endTime: '15:05', location: '六教212' }
+  rows = [
+    { ...row, occurrenceId: 'morning', startTime: '09:00', endTime: '10:00' },
+    { ...row, occurrenceId: 'afternoon' },
+  ]
+  const [morning, afternoon] = (await read()).entries
+  assert.ok(morning.sourceId && afternoon.sourceId)
+  assert.notEqual(morning.sourceId, afternoon.sourceId)
+  rows.reverse()
+  rows[0].location = '第六教学楼213'
+  const updated = (await read()).entries[1]
+  assert.equal(updated.sourceId, afternoon.sourceId)
+  assert.notEqual(updated.sourceHash, afternoon.sourceHash)
+  rows.push({ ...row, occurrenceId: 'morning', date: '2026-12-01' })
+  const conflict = await read()
+  assert.equal(conflict.entries.length, 2)
+  assert.deepEqual(conflict.entries[0].identity, { basis: 'conflict', needsVerification: true })
+  assert.equal(conflict.entries[0].sourceId, undefined)
+  assert.equal(conflict.entries[1].sourceId, afternoon.sourceId)
+  const raw = {
+    nq: '20261216', nr: '音乐课', kssj: '13:30', jssj: '15:05', dd: '六教212',
+    grrlID: 'private-item', id: 'generic-id', occurrenceId: 'untrusted-id', kch: 'private-course',
+  }
+  rows = lib.schoolSchedule(JSON.stringify([
+    raw,
+    { ...raw, kssj: '15:20', jssj: '16:55' },
+    { ...raw, fl: '个人日历' },
+    { ...raw, fl: '考试', kch: null },
+  ]))
+  const result = await read()
+  assert.doesNotMatch(JSON.stringify(result), /private-|generic-id|untrusted-id/)
+  assert.match(result.notes.join(''), /原课表/)
+  const lessons = result.entries.filter((item) => item.kind === '课程')
+  assert.equal(lessons.length, 2)
+  assert.equal(lessons[0].identity.basis, 'courseOnly')
+  assert.ok(lessons[0].identity.courseKey)
+  assert.equal(lessons[0].identity.courseKey, lessons[1].identity.courseKey)
+  assert.ok(lessons.every((item) => item.identity.needsVerification && !item.sourceId))
+  assert.notEqual(lessons[0].sourceHash, lessons[1].sourceHash)
+  const personal = result.entries.find((item) => item.kind === '日程')
+  assert.ok(personal.sourceId)
+  assert.equal(personal.identity.needsVerification, false)
+  const exam = result.entries.find((item) => item.kind === '考试')
+  assert.equal(exam.sourceId, undefined)
+  assert.deepEqual(exam.identity, { basis: 'missing', needsVerification: true })
+})
 test('ongoing sports periods expose exact remaining minutes without collapsing the booking', async (t) => {
   const now = Date.parse(date + 'T12:33:00+08:00')
   t.mock.method(Date, 'now', () => now)

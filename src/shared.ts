@@ -87,11 +87,7 @@ export type Row = {
   end?: string
 }
 export type ReadTiming = { method: string; ms: number; outcome: string; time: string }
-export type CampusEntry = {
-  id?: string
-  interval?: ReturnType<typeof import('./facts.ts').interval>
-  location?: string
-  buildingInfo?: ReturnType<typeof import('./facts.ts').buildingAt>
+export type CampusEntry = Partial<ReturnType<typeof import('./facts.ts').eventFacts>> & {
   remainder?: ReturnType<typeof import('./facts.ts').meterReading>
   usage?: ReturnType<typeof import('./facts.ts').quality> & {
     value: string

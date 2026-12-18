@@ -1,5 +1,5 @@
 import { beijingIso } from './shared.ts'
-import { factId } from './facts.ts'
+import { calendarKey, factId } from './facts.ts'
 import { load } from 'cheerio/slim'
 import { z } from 'zod'
 import { recordsSchema, check, Notice, day, semester } from './input.ts'
@@ -358,9 +358,14 @@ export function schoolSchedule(raw: string) {
       .replace(/^(\d{2})(\d{2})$/, '$1:$2')
       .slice(0, 5)
   return recordsSchema.parse(JSON.parse(json)).map((r) => {
-    const category = String(r.fl || r.FL || '课程')
+    const category = String(r.fl || r.FL || '课程').trim()
+    // grrlID identifies a personal calendar item. Its meaning for ordinary
+    // classes and exams is not established, even when it happens to be present.
+    const personal = /^(个人日历|个人日程)$/.test(category)
     return {
       category,
+      occurrenceId: personal ? calendarKey(r.grrlID) : undefined,
+      courseNumber: personal ? undefined : calendarKey(r.kch ?? r.KCH),
       courseName: name(r.nr || r.NR || r.kcm || r.KCM),
       teacher: r.jsxm ?? r.JSXM,
       date: String(r.nq || r.NQ || r.PXRQ || '').replace(/^(\d{4})(\d\d)(\d\d)$/, '$1-$2-$3'),

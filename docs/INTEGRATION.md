@@ -183,9 +183,44 @@ Host 先生成预览，向 `ctx.approval.request` 传入当前 `agent`、`callId
 
 - 电费读取 `entries[0].remainder`。其中 `value` 是页面读数，`measuredAt` 是抄表时间，`observedAt` 是插件查询时间。北京日期早于今天时 `stale=true`。时间不明时保留 `null`。未来时间、负读数、过期零值或此前正值突变为零时标记 `anomaly=true`。缺少比较依据时不能断言没有异常。零值一律待核验。若 `needsVerification=true`，摘要沿用「当前电量待核验」，不可据此建议充值。仅在页面明确标注昨日读数或当前会话已有可比较的正值时提供 `previous`，退出后清除内存记录。
 - 校园卡 `balanceReading`、校园网 `usage`、作业 `completion` 和余座 `snapshotQuality` 随对应字段返回。缺少采集时间时不能把查询时刻当采集时刻。余座只在查询时观察到，到场仍须核实。作业列表覆盖与单条提交状态分开，按网络学堂三个状态逐页核对总数，每类最多五页，未核实不得用缺席推断完成。
-- 用 `agenda`、`homework`、`rain`、`oj` 条目的 `id`，公告的 `noticeId` 和资讯的 `id` 做比对。资讯详情仍使用 `newsId`。考试安排的 `events` 和作业详情的 `rowIds` 与当前页 `rows` 按下标对应。源站缺少标识时，课程、时间和标题等组合字段改变会产生新标识。仅凭列表差异不能认定作业完成或活动取消。
+- 用作业的 `id`、公告的 `noticeId` 和资讯的 `id` 做比对。资讯详情仍使用 `newsId`。考试安排的 `events` 和作业详情的 `rowIds` 与当前页 `rows` 按下标对应。源站缺少标识时，组合字段改变会产生新标识。仅凭列表差异不能认定作业完成或活动取消。
 - `buildingInfo.id` 是插件内的规范标识，`buildings` 同时给出已知别名。仅当两边标识都明确且相等时可称同楼。首批覆盖一至六教及明确标注艺教的蒙民伟楼。未知地点保留原文，不提供通勤分钟数。同楼也不能保证零通勤。
 - 有明确日期和有效起止时刻的日程、考试及场馆时段提供 `interval`。按北京时间读取 `start`、`end`、`crossesMidnight`、`expired` 和 `remainingMinutes`。未开始时为整段长度，进行中按剩余时间向上取整，结束为零。常规周课表仅有星期与时刻，不推断具体日期。场馆须保留整场，已开始不能据此认定还能入场。组合查询优先用 `plan`，保留冲突、部分来源和待核验提示。
+
+#### 课次身份与更正
+
+以下约定适用于 0.6.0 安装包之后的本机源码。使用 `one_thu_campus` 时，从 `topic=agenda` 的 `entries` 或 `topic=plan` 的 `agenda.entries` 读取课程、考试和个人日程。从 `topic=records` 的考试安排中读取 `events`。作业仍按原有协议处理。
+
+| 字段 | 用途和限制 |
+| --- | --- |
+| `id` | 兼容 0.6.0 的快照标识，包含标题、时间和地点。仅用于复核同一份快照，换房、改期后可能变化。 |
+| `sourceId` | 对校方单次事件标识按事件类型分域生成的脱敏键。只在同一账号和同一来源内匹配。无可信标识或本批次出现重复标识时不返回。 |
+| `sourceHash` | 仅在日期和起止时间有效时生成的 SHA-256 版本。包含事件类型、北京日期、起止时分和规范地点。不含标题、说明、查询时间、剩余分钟数或数组下标。不同课次可以有相同版本，禁止用版本判断身份。 |
+| `identity.basis` | `occurrenceId` 有单次标识，`courseOnly` 仅有课号，`missing` 缺少可用标识，`conflict` 同批次标识重复。`courseKey` 仅缩小人工核对范围，同一课号可有多班、多次课。 |
+| `identity.needsVerification` | 缺标识、冲突、时间无效、标题缺失或地点缺失及待定时为真。读取成功只说明拿到了数据，不能替代此检查。 |
+
+目前 `bks_jxrl_all` 的 `grrlID` 仅用于明确标为个人日历或个人日程的条目。没有证据证明普通课和考试也有可跨调课使用的单次标识。即使原始行含 `id`、`grrlID`、课号或课序号，也不会据此自动关联普通课。可信适配器可提供规范化的 `occurrenceId`，它不是对话参数。校方删除后重新创建的记录可能获得新标识。
+
+**Harness 对接 TT 时**，先检查当前账号、查询范围和来源完整性，再按以下方式取值。示例只生成映射建议，不写入 TT。
+
+```js
+function propose(event, previous, complete) {
+  if (!complete || event.identity?.needsVerification !== false ||
+      !event.sourceId || !event.sourceHash) return '核对校方通知和原课表'
+  if (!previous) return '核对是否为新增事项或旧版任务'
+  if (previous.sourceId !== event.sourceId) return '核对是否为新增或重新创建'
+  if (previous.sourceHash === event.sourceHash) {
+    return '源事实不变，保留原任务，不重复创建。查询最新字段决定与当前值'
+  }
+  return { sourceId: event.sourceId, sourceHash: event.sourceHash, action: '确认更正原任务' }
+}
+```
+
+- 仅在查询窗口一致、日程来源完整、没有截断且相关分页已读完时传入 `complete=true`。`partial`、`unverified`、`scheduleIncomplete`、`incompleteSources` 或范围变化时，保留上次完整快照，不能从缺席推断取消。旧版本缺少 `identity` 时也走人工核对。
+- 已确认的同一课次从蒙民伟楼（艺教）212 改到 213，保留原 `sourceId`，更换 `sourceHash`。改期同理。先展示原值和新值，经本人确认后只更新原任务中受影响的字段，保留自行编辑的其他字段。目标字段也被用户改过时先解决冲突。
+- **版本相同只表示源事实未变。** 重试时保留原任务和未决字段，调用 TT 的 `list_decisions`，按当前身份和版本读取最新 `fieldDecisions.time`、`fieldDecisions.location` 和 `current`。逐字段处理，`accepted` 不重复写入，`kept` 尊重用户保留的值，`pending` 继续等待本人决定。例如时间已采纳、地点待决定时，只展示当前地点与建议地点的差异，不能覆盖时间或关闭整条建议。决定缺失、版本不符或当前值有冲突时先复核，不默认已采纳。
+- 迁移旧任务或只有课号时，先按课程、老师、原时段和校方调课通知核对。让本人明确选择对应的原任务或确认新增。同一天两次同名课不能按排序配对。确认更正后沿用原任务绑定，切勿把变化的 `id` 作为新的 TT 身份。无可靠标识时下次变化仍需核对。
+- 已知 `buildingInfo.id` 一致只代表同楼。两边还要有明确且一致的房间号才能判断同室。212 与 213 同楼不同室。全半角、已登记楼名别写及房间号末尾的“室”不单独触发版本变更。未知楼宇保留原文，不能由相同文本或相同版本推断同楼、同室或零通勤。
 
 #### 资讯推荐
 

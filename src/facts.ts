@@ -42,6 +42,16 @@ export function sameBuilding(a: string, b: string) {
   return left && right ? left.id === right.id : null
 }
 
+// Keep the display room (and the 0.6.0 id) intact. Compare only known room numbers.
+const roomKey = (room?: string) => room?.replace(/^-|室$/g, '').toUpperCase()
+export function sameRoom(a: string, b: string) {
+  const left = buildingAt(a)
+  const right = buildingAt(b)
+  if (!left || !right) return null
+  if (left.id !== right.id) return false
+  return left.room && right.room ? roomKey(left.room) === roomKey(right.room) : null
+}
+
 // A recurring weekly lesson has clocks but no particular occurrence to expire.
 export function interval(date: string, start: string, end: string, now = Date.now()) {
   if (
@@ -63,6 +73,22 @@ export function interval(date: string, start: string, end: string, now = Date.no
   }
 }
 
+// Trusted adapter input only. A course number, class number or generic row id
+// cannot identify one occurrence. Never spread an upstream row into this object.
+type Occurrence = { occurrenceId?: unknown; courseNumber?: unknown }
+
+export function calendarKey(value: unknown) {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value)
+  if (typeof value !== 'string') return undefined
+  const key = value.trim()
+  return /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(key) && !/^(0+|null|undefined|none|nan)$/i.test(key)
+    ? key
+    : undefined
+}
+
+export const identityHint =
+  '课次待核验时，请按校方调课通知与原课表确认对应关系，勿凭同名、课号或旧 id 自动新建或合并。'
+
 export function eventFacts(
   kind: string,
   date: string,
@@ -70,14 +96,52 @@ export function eventFacts(
   start: string,
   end: string,
   place: string,
+  evidence: Occurrence = {},
 ) {
   const building = buildingAt(place)
+  const occurrence = calendarKey(evidence.occurrenceId)
+  const course = calendarKey(evidence.courseNumber)
+  const times = interval(date, start, end)
+  const rawPlace = place.normalize('NFKC').trim().replace(/\s+/g, ' ')
+  const location = building ? [building.id, roomKey(building.room)] : [null, rawPlace]
+  const missingPlace = /^(?:待定|未定|未知|待通知|暂无|[-—]+)?$/.test(rawPlace)
+  const identity = {
+    basis: occurrence ? 'occurrenceId' : course ? 'courseOnly' : 'missing',
+    needsVerification: !occurrence || !times || missingPlace || !title.trim(),
+    ...(course && !occurrence ? { courseKey: factId('course', course) } : {}),
+  }
   return {
     id: factId(kind, date, title, start, end, building?.id ?? normalize(place), building?.room),
-    interval: interval(date, start, end),
+    identity,
+    sourceId: occurrence ? 'thu-' + factId('occurrence-v1', kind, occurrence) : undefined,
+    sourceHash: times
+      ? createHash('sha256')
+          .update(JSON.stringify(['schedule-v1', kind, date, start, end, location]))
+          .digest('hex')
+      : undefined,
+    interval: times,
     location: place || undefined,
     buildingInfo: building,
   }
+}
+
+// Check the whole response before filtering dates or paging. Even the first row
+// must lose its mapping when a purported occurrence key was reused.
+export function checkOccurrences<T extends ReturnType<typeof eventFacts>>(events: T[]) {
+  const seen = new Map<string, T>()
+  for (const event of events) {
+    const id = event.sourceId
+    if (!id) continue
+    const first = seen.get(id)
+    if (!first) seen.set(id, event)
+    else {
+      for (const row of [first, event]) {
+        row.sourceId = undefined
+        row.identity = { basis: 'conflict', needsVerification: true }
+      }
+    }
+  }
+  return events
 }
 
 export function quality(

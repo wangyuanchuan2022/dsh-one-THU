@@ -56,7 +56,7 @@ VenueAccess.prototype.read=async function(q){
 }
 Portal.prototype.text=async function(site,path){
  if(site!=='academic')throw Error('Unknown site')
- return JSON.stringify([{nq:'${day}',kssj:'14:00',jssj:'15:15',nr:'离线课表'}])
+ return JSON.stringify([{nq:'${day}',kssj:'14:00',jssj:'15:15',nr:'离线课表',dd:'蒙民伟楼（艺教）212',kch:'private-course',grrlID:'not-a-lesson'}])
 }
 Portal.prototype.json=async function(site,path){
  if(site==='learn'&&path.endsWith('/getCurrentAndNextSemester'))return {result:{id:'2026-2027-1'}}
@@ -222,6 +222,13 @@ Portal.prototype.json=async function(site,path,signal,options={}){
               }
         } else {
           const room = JSON.stringify(results[0].content)
+          const [lesson] = toolText(results[1]).agenda.entries
+          assert.equal(lesson.sourceId, undefined)
+          assert.equal(lesson.identity.basis, 'courseOnly')
+          assert.equal(lesson.identity.needsVerification, true)
+          assert.equal(lesson.buildingInfo.room, '212')
+          assert.match(lesson.sourceHash, /^[a-f0-9]{64}$/)
+          assert.doesNotMatch(JSON.stringify(lesson), /private-course|not-a-lesson/)
           const ok =
             results.length === 2 &&
             results.every((r) => toolText(r).status === 'ok') &&
@@ -329,6 +336,17 @@ Portal.prototype.json=async function(site,path,signal,options={}){
     baseURL: 'http://127.0.0.1:' + server.address().port,
     async exercise(page) {
       const input = page.locator('[contenteditable="true"]:visible, textarea:visible').first()
+      // On some cold starts DSH registers the workspace but leaves the conversation
+      // unselected. Only select the pre-created test workspace, never add a folder.
+      try {
+        await input.waitFor()
+      } catch (error) {
+        const picker = page.getByText('选择工作区', { exact: true })
+        if (error.name !== 'TimeoutError' || !(await picker.isVisible())) throw error
+        await picker.click()
+        await page.getByText('默认工作区', { exact: true }).last().click()
+        await input.waitFor()
+      }
       const summaries = page.locator('.ot-tool-call > summary')
       const showCompletedCalls = async () => {
         // The reply streams before DSH closes the turn and applies its disclosure policy.

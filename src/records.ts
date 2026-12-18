@@ -20,7 +20,7 @@ import {
   type RecordPage,
 } from './record-types.ts'
 import type { Board } from './board.ts'
-import { eventFacts, quality } from './facts.ts'
+import { eventFacts, identityHint, quality } from './facts.ts'
 
 async function readSheet(
   board: Board,
@@ -209,9 +209,11 @@ export function pageSheet(
     ...sheet,
     quality: quality(!!sheet.incompleteSources?.length),
     rowIds: ids ? visible.map((row) => ids[sheet.rows.indexOf(row)]) : undefined,
-    events: name === '考试安排'
-      ? visible.map(([date, title, start, end, place]) => eventFacts('考试', date, title, start, end, place))
-      : undefined,
+    events:
+      name === '考试安排'
+        ? visible.map(([date, title, start, end, place]) => eventFacts('考试', date, title, start, end, place))
+        : undefined,
+    note: name === '考试安排' && visible.length ? sheet.note + identityHint : sheet.note,
     name,
     observedAt: new Date(observedAt).toISOString(),
     matches: rows.length,
