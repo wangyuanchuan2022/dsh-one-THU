@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { createHash } from 'node:crypto'
 import { beijing, markIncomplete, type CampusEntry, type CampusResult } from './shared.ts'
 import { recordsSchema, check, checkInput, day, semester, LoginRequired, message } from './input.ts'
 import {
@@ -50,9 +51,10 @@ export const campusQuery = z.strictObject({
   period: z.int().min(1).max(6).optional().describe('大节1–6'),
   threshold: z.number().min(0).max(99999).optional().describe('校园卡预警线0–99999元'),
   page: z.int().min(1).max(100).optional().describe('新闻页码'),
+  newsId: z.string().regex(/^[a-f0-9]{16}$/).optional().describe('news 列表返回的资讯标识，传入读单篇正文'),
 })
 export type CampusQuery = z.infer<typeof campusQuery>
-type Op = Exclude<CampusQuery['topic'], 'agenda'> | 'schedule' | 'pending'
+type Op = Exclude<CampusQuery['topic'], 'agenda'> | 'schedule' | 'pending' | 'newsDetail'
 export type Read = (op: Op, args: unknown[], operationSignal: AbortSignal) => Promise<any>
 const text = (x: unknown) =>
   typeof x === 'string' || typeof x === 'number'
@@ -123,17 +125,22 @@ function calendarResult(request: CampusQuery, extra?: Term[]): CampusResult {
 export class Campus {
   private readonly abort = new AbortController()
   private session = new AbortController()
+  // Only issue detail requests for entries seen in this login. No bodies or links are cached.
+  private readonly news = new Map<string, { id: string; title: string; entry: CampusEntry }>()
   invalidate() {
+    this.news.clear()
     this.session.abort()
     this.session = new AbortController()
   }
   private busy = false
   constructor(private readonly read: Read) {}
   close() {
+    this.news.clear()
     this.abort.abort()
   }
   async query(input: unknown, signal: AbortSignal): Promise<CampusResult> {
     const request = campusQuery.parse(input)
+    checkInput(!request.newsId || request.topic === 'news', 'newsId 仅用于 news 资讯正文。')
     checkInput(
       request.topic === 'calendar' || (request.semester === undefined && request.sync === undefined),
       'semester 和 sync 仅用于周历校历。',
@@ -368,15 +375,35 @@ export class Campus {
           })
           break
         }
-        case 'news':
-          for (const article of recordsSchema.parse(await call('news', request.page ?? 1)))
-            entries.push({
+        case 'news': {
+          if (request.newsId) {
+            const selected = this.news.get(request.newsId)
+            checkInput(selected, '资讯标识已失效，请重新查询 news 列表并使用返回的 newsId。')
+            const { body, bodyIssue, attachments } = await call('newsDetail', selected.id, selected.title)
+            entries.push({ ...selected.entry, body, bodyIssue, attachments })
+            if (bodyIssue) markIncomplete(result, '信息门户')
+            break
+          }
+          const articles = recordsSchema.parse(await call('news', request.page ?? 1))
+          operationSignal.throwIfAborted()
+          for (const article of articles) {
+            const entry: CampusEntry = {
               kind: '新闻',
               title: text(article.name),
               time: text(article.date),
               detail: join(article.source, article.topped ? '置顶' : ''),
-            })
+            }
+            if (article.id && entry.title) {
+              const key = createHash('sha256').update(JSON.stringify([article.id, article.name])).digest('hex').slice(0, 16)
+              entry.newsId = key
+              this.news.delete(key)
+              this.news.set(key, { id: article.id, title: article.name, entry: { ...entry } })
+              if (this.news.size > 400) this.news.delete(this.news.keys().next().value!)
+            } else entry.bodyIssue = '缺少资讯标识或标题，请在信息门户查看。'
+            entries.push(entry)
+          }
           break
+        }
         case 'buildings':
           for (const building of recordsSchema.parse(await call('buildings')))
             entries.push({

@@ -99,11 +99,12 @@ npm run smoke
 npm run chat
 npm run chat:sport
 npm run chat:pingpong
+npm run chat:news
 node tests/smoke.mjs --chat --directory
 node tests/smoke.mjs --chat --recording
 ```
 
-`npm test` 先构建，再串行运行 `tests/*.test.mjs`。`npm pack` 会重新构建并生成 `dsh-one-thu-0.5.1.tgz`。打包后的六项读取当前版本的压缩包，改源码后要重新打包。若 DSH 位于其他路径，可将 `DSH_BIN` 设为当前 DSH 的 `lib/bin.js` 绝对路径。测试读取宿主版本并核对 `engines.dsh`。
+`npm test` 先构建，再串行运行 `tests/*.test.mjs`。`npm pack` 会重新构建并生成当前版本的压缩包。后续 Web 和对话测试读取该压缩包，改源码后要重新打包。若 DSH 位于其他路径，可将 `DSH_BIN` 设为当前 DSH 的 `lib/bin.js` 绝对路径。测试读取宿主版本并核对 `engines.dsh`。
 
 macOS 上全局安装的 DSH 常位于 `~/.npm-global` 或 Homebrew 目录，而 `tests/smoke.mjs` 的默认候选只查找 Node 同级的 `node_modules`。项目会在默认候选不存在时从 PATH 定位 `dsh` 并解析到真实的 `lib/bin.js`；也可以显式指定：
 
@@ -135,6 +136,7 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 | `npm run smoke` | 原样解包、真实 DSH Web 冷启动、工具目录、所有者路由、八个栏目、窄屏、主题、退出确认 | 仓库内临时 Web Profile。先验证实际未连接状态，再模拟面板操作与回执 |
 | `npm run chat` | 真实 DSH 对话、工具调用、删除审批卡和拒绝结果 | 使用回环模型和临时解包副本中的离线草稿，禁止向校方写入 |
 | `npm run chat:sport` | DSH 对话中查询体育预约，触发取消审批后拒绝，核对最终结果 | 回环模型与模拟订单，禁止访问真实场馆 |
+| `npm run chat:news` | 资讯列表不带正文，按来源选中同名文章后核对模型收到的正文。面板可展开、收起并保留相邻条目 | 真实 DSH Web、隔离 Chrome、回环模型与模拟门户 |
 | `npm run chat:pingpong` | 对话查询乒乓球，侧栏选分馆、切换球台、检查确认预览并返回、检查窄屏。退出后查课及访问图书馆均须返回 HTTP 400、`kind=portal`、`loginRequired=true` 并显示校园登录提示 | 真实 DSH、回环模型、隔离临时浏览器。仅在解包副本为首次显式临时登录创建离线会话，随即恢复原启动方法，保留退出后的未登录检查 |
 
 本版在 Windows、Node 26.13.1 和上述 DSH 版本验证。安装包的 Web 和对话测试使用隔离环境，不依赖真实校园账户。

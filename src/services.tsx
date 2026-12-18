@@ -62,10 +62,13 @@ export function Services({ mode, active, connected, load }: Props) {
   }
   async function query(request: CampusQuery, caption = '') {
     if (working.current) return
-    setTopic(request.topic)
-    setScope(request)
-    setCaption(caption)
-    clear()
+    if (request.newsId) setFailure(undefined)
+    else {
+      setTopic(request.topic)
+      setScope(request)
+      setCaption(caption)
+      clear()
+    }
     if (request.topic === 'calendar') return
     working.current = true
     setBusy(true)
@@ -88,7 +91,13 @@ export function Services({ mode, active, connected, load }: Props) {
       })
       const term = data.calendar?.term
       if (term?.source === '网络学堂') setTerms((previous) => combineTerms([term, ...previous]))
-      setResult(data)
+      if (request.newsId) {
+        const [article] = data.entries
+        if (article?.newsId !== request.newsId) throw Error('未匹配到所选资讯，请刷新列表。')
+        setResult((previous) => previous && ({
+          ...previous, entries: previous.entries.map((entry) => entry.newsId === request.newsId ? article : entry),
+        }))
+      } else setResult(data)
       if (request.topic === 'card') setBalance(data.balance)
     } catch (e) {
       setFailure(e as Error)
@@ -272,7 +281,7 @@ export function Services({ mode, active, connected, load }: Props) {
                   上一页
                 </button>
                 <button
-                  disabled={!result?.entries.length}
+                  disabled={!result?.entries.length || (scope.page ?? 1) >= 100}
                   onClick={() => query({ topic, page: (scope.page ?? 1) + 1 })}
                 >
                   下一页
@@ -346,10 +355,16 @@ export function Services({ mode, active, connected, load }: Props) {
                 </small>
                 <b>{r.title}</b>
                 {(!agenda || display !== '极简') && r.detail && <p>{r.detail}</p>}
-                {r.body && (
-                  <details className="ot-notice">
-                    <summary>公告正文</summary>
-                    <p>{r.body}</p>
+                {r.newsId && !r.body && !r.attachments?.length && (
+                  <button className="ot-text" disabled={busy} onClick={() => query({ topic: 'news', newsId: r.newsId })}>
+                    {r.bodyIssue ? '重查正文' : '查看正文'}
+                  </button>
+                )}
+                {(r.body || !!r.attachments?.length) && (
+                  <details className="ot-notice" open={r.newsId ? true : undefined}>
+                    <summary>{r.newsId ? '资讯正文' : '公告正文'}</summary>
+                    {r.body && <p>{r.body}</p>}
+                    {r.attachments?.map((file, index) => <p key={index}>附件 · {file}</p>)}
                   </details>
                 )}
                 {r.bodyIssue && <small>{r.bodyIssue}</small>}

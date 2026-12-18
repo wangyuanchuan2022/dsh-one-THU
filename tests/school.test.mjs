@@ -83,6 +83,73 @@ test('course files, announcements and homework are read from the same course wit
   assert.equal(work.pending, true)
   assert.equal(work.time, '2026-12-16 16:00')
 })
+test('news uses only listed IDs, reads one selected body, preserves coverage and expires with the login', async () => {
+  const calls = []
+  const rows = [
+    { bt: '讲座', xxid: 'first', yxzd: '1-0' },
+    { bt: '讲座', xxid: 'second', time: '2026-12-18', dwmc_show: '测试系', url: 'secret', nr: 'secret' },
+    { bt: '外链', xxid: '../secret', url: 'secret' },
+  ]
+  const dto = { bt: '讲座', xxid: 'second', nr: '&amp;lt;p&amp;gt;周五 19:00&amp;lt;/p&amp;gt;' }
+  const campus = campusWith({
+    async json(site, path, signal, options) {
+      assert.equal(site, 'home')
+      assert.deepEqual(options, { csrf: true })
+      calls.push(path)
+      if (path.includes('/more?')) return { object: { dataList: rows } }
+      assert.equal(path, '/b/info/xxfb_fg/xnzx/template/detail?xxid=second&preview=')
+      return { object: { xxDto: dto } }
+    },
+  })
+  let tool
+  lib.register({
+    effect() {},
+    tools: { register(t) { if (t.name === 'one_thu_campus') tool = t } },
+    connection: { fetch: { register() {} } },
+  }, { courses: { portal: {} } }, campus)
+  const ask = async (args) => JSON.parse(await tool.execute({ topic: 'news', ...args }, { agent: {}, signal }))
+  const list = await ask({ page: 3 })
+  assert.equal(calls.length, 1)
+  assert.match(calls[0], /currentPage=3$/)
+  assert.doesNotMatch(JSON.stringify(list), /secret|second|周五/)
+  assert.equal(list.entries[2].newsId, undefined)
+  const { newsId } = list.entries[1]
+  assert.notEqual(newsId, list.entries[0].newsId)
+  rows.reverse()
+  const detail = await ask({ newsId })
+  assert.equal(calls.length, 2)
+  assert.equal(detail.status, 'ok')
+  assert.equal(detail.entries.length, 1)
+  assert.equal(detail.entries[0].detail, '测试系')
+  assert.equal(detail.entries[0].body, '周五 19:00')
+  dto.nr = '<p hidden>secret</p><script>secret</script><img src="secret"><a href="secret">报名</a>'
+  dto.fjs_template = [{ wjid: 'secret', wjmc: '讲座.pdf' }]
+  const limited = await ask({ newsId })
+  assert.equal(limited.status, 'partial')
+  assert.equal(limited.entries[0].body, '报名')
+  assert.match(limited.entries[0].bodyIssue, /图片.*附件/)
+  assert.deepEqual(limited.entries[0].attachments, ['讲座.pdf'])
+  assert.doesNotMatch(JSON.stringify(limited), /secret/)
+  dto.fjs_template = []
+  dto.nr = ''
+  assert.equal((await ask({ newsId })).status, 'partial')
+  dto.nr = '甲'.repeat(3999) + '🎓尾段'
+  const head = await ask({ newsId })
+  assert.equal(head.nextPage, 2)
+  assert.equal(head.entries[0].body + (await ask({ newsId, page: 2 })).entries[0].body, dto.nr)
+  await assert.rejects(ask({ newsId, page: 3 }), /页码/)
+  dto.xxid = 'first'
+  await assert.rejects(ask({ newsId }), /未匹配/)
+  dto.xxid = 'second'
+  dto.bt = '另一条'
+  await assert.rejects(ask({ newsId }), /未匹配/)
+  const before = calls.length
+  await assert.rejects(ask({ newsId: '../secret' }), /newsId/)
+  await assert.rejects(ask({ newsId, topic: 'card' }), /newsId/)
+  campus.invalidate()
+  await assert.rejects(ask({ newsId }), /失效/)
+  assert.equal(calls.length, before)
+})
 test('notices decode only course-scoped visible text and chat selects one stable notice across pages', async () => {
   const encode = (html) => Buffer.from(html).toString('base64')
   const long = '甲'.repeat(3999) + '🌟尾段'

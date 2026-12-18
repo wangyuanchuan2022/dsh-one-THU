@@ -22,6 +22,7 @@ export async function chatFixture(
   pingpong = false,
   recording = false,
   directory = false,
+  news = false,
 ) {
   // Only the extracted copy uses offline school responses. Never touch the workstation's login.
   const now = new Date(Date.now() + 8 * 3600000)
@@ -87,6 +88,10 @@ Portal.prototype.text=async function(site,path,...args){
  return '<table class="table-striped"><tr><td>必修</td><td>示例计算课组</td><td>00000001</td><td>测试课程</td><td>2</td><td>选课</td><td></td><td>5</td><td>3</td><td>2</td><td>1</td><td>否</td></tr></table>'
 }
 Portal.prototype.json=async function(site,path,signal,options={}){
+  if(site==='home' && options.csrf && path.includes('/xnzx/template/more?'))
+    return {object:{dataList:[{bt:'校园讲座',xxid:'test1'},{bt:'校园讲座',xxid:'test2',dwmc_show:'计算机系'}]}}
+  if(site==='home' && options.csrf && path.endsWith('detail?xxid=test2&preview='))
+    return {object:{xxDto:{bt:'校园讲座',nr:'<p>仅限本科生，周四晚七点在六教。</p>'}}}
   if(site==='sport'&&path.endsWith('/reserveRecord'))
     return {code:0,data:{records:[{resvUuid:'sample',sceneName:'测试羽毛球场',resvTime:'明天 08:00'}]}}
   if(site!=='room'||options.body||!path.startsWith('/v2/api/activity/room-tickets?state=draft'))throw Error('Unexpected operation')
@@ -119,7 +124,29 @@ Portal.prototype.json=async function(site,path,signal,options={}){
       results.length,
     )
     if (tools.includes('one_thu_search')) {
-      if (directory) {
+      if (news) {
+        const campus = data.tools.find((t) => t.name === 'one_thu_campus')
+        assert.match(campus.description, /newsId/)
+        assert.equal(campus.input_schema.properties.newsId.type, 'string')
+        if (!results.length) {
+          name = 'one_thu_campus'
+          input = { topic: 'news' }
+        } else if (results.length === 1) {
+          const list = toolText(results[0])
+          assert.equal(list.entries.length, 2)
+          assert.doesNotMatch(result, /仅限本科生|test2/)
+          const { newsId } = list.entries.find((entry) => entry.detail === '计算机系')
+          assert.match(newsId, /^[0-9a-f]{16}$/)
+          name = 'one_thu_campus'
+          input = { topic: 'news', newsId }
+        } else {
+          const detail = toolText(results[1])
+          assert.equal(detail.status, 'ok')
+          assert.equal(detail.entries.length, 1)
+          assert.equal(detail.entries[0].body, '仅限本科生，周四晚七点在六教。')
+          text = '推荐计算机系讲座，限本科生，周四晚七点在六教。'
+        }
+      } else if (directory) {
         const campus = data.tools.find((t) => t.name === 'one_thu_campus')
         assert.match(campus.description, /plan.*date.*libraries.*sport/)
         assert.match(campus.description, /records.*keyword.*classrooms.*building.*week/)
@@ -295,6 +322,15 @@ Portal.prototype.json=async function(site,path,signal,options={}){
         await group.or(summaries).filter({ visible: true }).first().waitFor()
         for (const toggle of await group.all())
           if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
+      }
+      if (news) {
+        await input.fill('根据校内资讯正文，推荐适合本科生的计算机系讲座。')
+        await input.press('Enter')
+        await page.getByText('推荐计算机系讲座，限本科生，周四晚七点在六教。').first().waitFor({ timeout: 60000 })
+        await showCompletedCalls()
+        assert.equal(await summaries.filter({ hasText: /one_thu_campus news.*已返回/ }).count(), 2)
+        console.log('DSH news list → selected detail → grounded reply verified')
+        return
       }
       if (directory) {
         await input.fill('查 2027 年 1 月 9 日的考试和我的未完成课组，再从办事导航里找到考场查询，帮我打开。')

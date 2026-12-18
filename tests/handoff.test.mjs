@@ -24,7 +24,15 @@ test('portal welcome, dashboard, school handoff and additional verification are 
       if (url.pathname.startsWith('/b/')) {
         assert.equal(url.searchParams.get('_csrf'), 'local-test-field')
         reads++
-        return route.fulfill({ json: { object: { dataList: [{ bt: '示例标题' }] } } })
+        if (url.pathname.endsWith('/template/detail')) {
+          assert.equal(route.request().method(), 'GET')
+          assert.equal(url.searchParams.get('xxid'), 'article-1')
+          assert.equal(url.searchParams.get('preview'), '')
+          return route.fulfill({ json: { object: { xxDto: {
+            bt: '示例标题', nr: '<p>周三报名</p><a href="/?token=local-test-field">请查阅</a>',
+          } } } })
+        }
+        return route.fulfill({ json: { object: { dataList: [{ bt: '示例标题', xxid: 'article-1' }] } } })
       }
       return html(
         verified
@@ -92,6 +100,10 @@ test('portal welcome, dashboard, school handoff and additional verification are 
   const news = await visit('news')
   assert.equal(reads, 1)
   assert.doesNotMatch(JSON.stringify(news), /local-test-field/)
+  const article = await campus.query({ topic: 'news', newsId: news.entries[0].newsId }, s)
+  assert.equal(reads, 2)
+  assert.equal(article.entries[0].body, '周三报名\n请查阅')
+  assert.doesNotMatch(JSON.stringify(article), /local-test-field|article-1/)
   assert.equal((await visit('courses')).entries.length, 1)
   assert.equal((await visit('card')).balance, 18.4)
   await assert.rejects(visit('rain'), /扫码/)

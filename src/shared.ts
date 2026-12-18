@@ -94,6 +94,8 @@ export type CampusEntry = {
   pending?: boolean
   courseId?: string
   noticeId?: string
+  newsId?: string
+  attachments?: string[]
   body?: string
   bodyIssue?: string
   building?: string

@@ -9,8 +9,8 @@ import { encodeSchool } from './courses.ts'
 import type { Portal } from './portal.ts'
 import type { Read } from './campus.ts'
 
-const coursePart = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,100}$/)
-const part = (x: unknown) => encodeURIComponent(coursePart.parse(String(x ?? '')))
+const schoolId = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,100}$/)
+const part = (x: unknown) => encodeURIComponent(schoolId.parse(String(x ?? '')))
 const name = (x: unknown) =>
   load(String(x ?? ''))
     .root()
@@ -78,8 +78,12 @@ function noticeBody(value: unknown) {
   } catch {
     return unavailable
   }
+  return readableBody(html, '网络学堂')
+}
+
+function readableBody(html: string, source: '网络学堂' | '信息门户') {
   const $ = load(html)
-  $('script,style,noscript,template,form,input,textarea,iframe,object,embed,svg,[hidden],[aria-hidden=true]').remove()
+  $('head,script,style,noscript,template,form,input,textarea,iframe,object,embed,svg,[hidden],[aria-hidden=true]').remove()
   $('[style]').filter((_, el) => /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test($(el).attr('style')!)).remove()
   const images = $('img').length > 0
   $('br,p,li,div,tr,h1,h2,h3,h4,h5,h6').after('\n')
@@ -90,12 +94,36 @@ function noticeBody(value: unknown) {
     .replace(/ *\n[ \n]*/g, '\n')
     .trim()
   const issues = []
-  if (images) issues.push('含图片，请在网络学堂查看原图。')
-  if (!plain) return images ? { bodyIssue: issues.join('') } : unavailable
+  if (images) issues.push('含图片，请在' + source + '查看原图。')
+  if (!plain) return { bodyIssue: issues.join('') || '未取得可读正文，请在' + source + '核对原文。' }
   if (plain.length <= 32000) return { body: plain, bodyIssue: issues.join('') || undefined }
   const chars = Array.from(plain)
-  if (chars.length > 32000) issues.push('正文超过 32000 字，余下内容请在网络学堂查看。')
+  if (chars.length > 32000) issues.push('正文超过 32000 字，余下内容请在' + source + '查看。')
   return { body: chars.slice(0, 32000).join(''), bodyIssue: issues.join('') || undefined }
+}
+
+const newsRoot = '/b/info/xxfb_fg/xnzx/template/'
+// The portal can escape an entire HTML fragment twice. Decode only wrappers,
+// keeping literal entities inside actual markup for the final text parser.
+function newsHtml(value: unknown) {
+  let html = typeof value === 'string' ? value : ''
+  for (let i = 0; i < 2 && !/<[a-z!/]/i.test(html) && /&(?:amp;)*(?:lt|#60|#x3c);/i.test(html); i++)
+    html = load(html).root().text()
+  return html
+}
+const newsTitle = (value: unknown) => name(newsHtml(value)).replace(/\s+/g, ' ')
+async function newsDetail(portal: Portal, id: unknown, title: unknown, signal: AbortSignal) {
+  const response = await portal.json('home', newsRoot + 'detail?xxid=' + part(id) + '&preview=', signal, { csrf: true })
+  const dto = response?.object?.xxDto
+  check(dto && (dto.xxid == null || String(dto.xxid) === id) && title && newsTitle(dto.bt) === title,
+    '资讯详情未匹配，请刷新清华新闻列表后重查，外链资讯请在信息门户核对。')
+  const content = typeof dto.nr === 'string' && dto.nr.length > 1024 * 1024
+    ? { bodyIssue: '资讯正文过大，请在信息门户查看。' }
+    : readableBody(newsHtml(dto.nr), '信息门户')
+  if (!Array.isArray(dto.fjs_template) || !dto.fjs_template.length) return content
+  const attachments = dto.fjs_template.slice(0, 20)
+    .map((file: any) => newsTitle(file?.wjmc).slice(0, 160)).filter(Boolean)
+  return { ...content, attachments, bodyIssue: (content.bodyIssue ?? '') + '含附件，仅列出前 20 个可识别名称，未读附件内容。' }
 }
 
 async function learning(portal: Portal, operation: string, id: unknown, signal: AbortSignal) {
@@ -393,15 +421,18 @@ export function schoolReader(portal: Portal): Read {
           settlementDate: field(10),
         }
       }
+      case 'newsDetail':
+        return newsDetail(portal, arg, second, signal)
       case 'news': {
         const result = await portal.json(
           'home',
-          '/b/info/xxfb_fg/xnzx/template/more?oType=xs&lydw=&lmid=all&length=20&currentPage=' + arg,
+          newsRoot + 'more?oType=xs&lydw=&lmid=all&length=20&currentPage=' + arg,
           signal,
           { csrf: true },
         )
         return recordsSchema.parse(result.object?.dataList).map((r) => ({
-          name: name(r.bt),
+          id: schoolId.safeParse(String(r.xxid ?? '')).data,
+          name: newsTitle(r.bt),
           source: r.dwmc_show,
           date: r.time,
           topped: String(r.yxzd).startsWith('1-'),

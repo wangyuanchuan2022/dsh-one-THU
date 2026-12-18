@@ -35,6 +35,7 @@ export const campusTool = campusQuery.extend({
 const noticeInput = campusTool
   .pick({ courseId: true, noticeId: true, page: true })
   .extend({ topic: z.literal('notices'), courseId: campusQuery.shape.courseId.unwrap() })
+const newsInput = campusTool.pick({ newsId: true, page: true }).extend({ topic: z.literal('news') })
 const recordInput = campusTool
   .pick({
     keyword: true,
@@ -168,6 +169,7 @@ export function searchInput(input: unknown) {
 export function studyInput(input: unknown) {
   const topic = (input as { topic?: unknown } | null)?.topic
   if (topic === 'notices') return parse(noticeInput, input, '先用 courses 取 courseId，再用 notices 查列表。')
+  if (topic === 'news') return parse(newsInput, input, 'news 仅用 page 翻页，读单篇加列表返回的 newsId。')
   if (topic === 'plan')
     return parse(
       planInput,
@@ -215,7 +217,19 @@ export function noticeResult(result: CampusResult, noticeId?: string, page = 1) 
   }
   const matches = entries.filter((entry) => entry.noticeId === noticeId)
   checkInput(matches.length === 1, '公告未唯一匹配，请用同一 courseId 重查 notices 列表。')
-  const entry = matches[0]
+  return bodyPage({ ...coverage, notes, entries: matches }, page, '网络学堂')
+}
+
+export function newsResult(result: CampusResult, newsId?: string, page = 1) {
+  if (newsId) return bodyPage(result, page, '信息门户')
+  return {
+    ...result, page, total: result.entries.length,
+    nextPage: result.entries.length === 20 && page < 100 ? page + 1 : undefined,
+    hint: result.entries.length ? '推荐前用 topic=news 加候选 newsId 逐篇读正文，正文从第 1 页开始。' : undefined,
+  }
+}
+
+function bodyPage({ entries: [entry], notes, ...coverage }: CampusResult, page: number, source: string) {
   const chars = Array.from(entry.body ?? '')
   const start = (page - 1) * 4000
   checkInput(!start || start < chars.length, '正文页码超出范围，请从第 1 页查询。')
@@ -223,7 +237,7 @@ export function noticeResult(result: CampusResult, noticeId?: string, page = 1) 
     ...coverage, notes, total: 1, page,
     entries: [{ ...entry, body: chars.slice(start, start + 4000).join('') || undefined }],
     nextPage: start + 4000 < chars.length ? page + 1 : undefined,
-    incompleteSources: entry.bodyIssue ? ['网络学堂'] : coverage.incompleteSources,
+    incompleteSources: entry.bodyIssue ? [source] : coverage.incompleteSources,
   }
 }
 

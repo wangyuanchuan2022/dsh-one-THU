@@ -59,6 +59,7 @@
     "smoke": "node tests/smoke.mjs",
     "chat": "node tests/smoke.mjs --chat",
     "chat:pingpong": "node tests/smoke.mjs --chat --pingpong",
+    "chat:news": "node tests/smoke.mjs --chat --news",
     "chat:sport": "node tests/smoke.mjs --chat --sport",
     "prepack": "npm run build"
   },

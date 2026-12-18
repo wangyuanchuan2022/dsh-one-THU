@@ -73,6 +73,7 @@ const chat = process.argv.includes('--chat')
       pingpong,
       process.argv.includes('--recording'),
       process.argv.includes('--directory'),
+      process.argv.includes('--news'),
     )
   : undefined
 await writeFile(
@@ -553,6 +554,16 @@ try {
             { kind: '公告', title: '图片', bodyIssue: '含图片，请在网络学堂查看原图。' },
           ] } })
         }
+        if (params.topic === 'news') {
+          const item = { kind: '新闻', newsId: '0123456789abcdef', title: '校园讲座', detail: '示例单位' }
+          if (params.newsId) {
+            assert.equal(params.newsId, item.newsId)
+            item.body = '周四晚七点，面向全校本科生。'
+            item.attachments = ['讲座日程.pdf']
+          }
+          const entries = params.newsId ? [item] : [item, { kind: '新闻', title: '其他资讯' }]
+          return r.fulfill({ json: { notes: [], entries } })
+        }
         if (params.topic === 'calendar') {
           assert.deepEqual(params, { topic: 'calendar', date: '2027-09-22', sync: true })
           return r.fulfill({
@@ -945,6 +956,13 @@ try {
     await button('刷新').click()
     await page.getByText('35 元').waitFor()
     assert.equal(await page.getByText(/校园卡余额偏低/).count(), 0)
+    await button('清华新闻').click()
+    await button('查看正文').click()
+    await page.getByText('周四晚七点，面向全校本科生。').waitFor()
+    await page.getByText('附件 · 讲座日程.pdf').waitFor()
+    await page.getByText('其他资讯', { exact: true }).waitFor()
+    await page.getByText('资讯正文', { exact: true }).click()
+    await page.getByText('周四晚七点，面向全校本科生。').waitFor({ state: 'hidden' })
     await button('转入后台').click()
     await button('确认转入后台').click()
     await page.getByText('后台已连接', { exact: true }).waitFor()
