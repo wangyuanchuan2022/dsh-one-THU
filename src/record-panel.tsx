@@ -11,6 +11,7 @@ import {
   type RecordPage,
 } from './record-types.ts'
 import { useFilter } from './panel-state.ts'
+import { infoTargets, isInfoName } from './info-catalog.ts'
 
 type Props = {
   read: (params: RecordRequest) => Promise<RecordPage>
@@ -223,9 +224,11 @@ export function RecordPanel({ read, courses, term, terms, find, drafts }: Props)
               placeholder={
                 name === '馆藏检索'
                   ? '输入书名、作者或关键词'
-                  : name === '作业详情'
-                    ? '作业标题（可选）'
-                    : '筛选关键词（可选）'
+                  : name === '课程库信息'
+                    ? '按课名查询教务课程库（可选）'
+                    : name === '作业详情'
+                      ? '作业标题（可选）'
+                      : '筛选关键词（可选）'
               }
               value={filter}
               onChange={(e) => {
@@ -234,7 +237,11 @@ export function RecordPanel({ read, courses, term, terms, find, drafts }: Props)
               }}
             />
             <button className="ot-primary" disabled={blocked}>
-              {name === '馆藏检索' ? '检索馆藏' : '查询' + name}
+              {name === '馆藏检索'
+                ? '检索馆藏'
+                : isInfoName(name) && name.length > 10
+                  ? '查询所选事项'
+                  : '查询' + name}
             </button>
             {(name === '招聘信息' || (publicInfo && !campusOnly)) && (
               <button type="button" onClick={() => search(1, name, filter, true)}>
@@ -268,12 +275,17 @@ export function RecordPanel({ read, courses, term, terms, find, drafts }: Props)
           !result &&
           !error && (
             <p className="ot-note">
+              {isInfoName(name) && name.length > 10 && <strong>「{name}」</strong>}
               {publicInfo && !campusOnly
                 ? publicInfo
                 : (instructions[name] ??
-                  (usesServicePage(name)
-                    ? '根据校方当前可见的「' + name + '」字段核对，仅限当前页面。校内来源尚待实号核验。'
-                    : '点击查询后读取所选项目。'))}
+                  (isInfoName(name)
+                    ? infoTargets[name][1] === 'guide'
+                      ? '仅查服务说明，不读取个人敏感内容或附件。'
+                      : '读取当前身份可见的业务字段或办理说明。未能核实不代表没有记录，不提交申请。'
+                    : usesServicePage(name)
+                      ? '根据校方当前可见的「' + name + '」字段核对，仅限当前页面。校内来源尚待实号核验。'
+                      : '点击查询后读取所选项目。'))}
             </p>
           )
         )}

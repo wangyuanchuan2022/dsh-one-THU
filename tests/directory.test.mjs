@@ -76,6 +76,11 @@ test('DSH services are read-only, paged and require an owner-bound, single-use g
   assert.ok(!JSON.stringify(first).includes('https://'))
   assert.equal((await search({ keyword: '学习', page: 2 })).groups.学习.length, 10)
   assert.equal((await search({ keyword: '考场' })).groups.学习[0], '考试安排')
+  assert.deepEqual((await search({ keyword: '课程库信息' })).records, ['课程库信息'])
+  assert.deepEqual(
+    (await search({ keyword: '汇款认领' })).records.sort(),
+    ['科研·汇款认领', '财务·汇款认领', '机构汇款认领'].sort(),
+  )
   assert.equal((await search({ keyword: '测试入口' })).total, 0)
   await assert.rejects(search({ url: 'https://invalid/' }), /核对/)
   await assert.rejects(search({ date: '2026-12-16' }), /核对/)

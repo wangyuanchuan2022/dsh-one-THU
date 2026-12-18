@@ -1,4 +1,5 @@
-import type { ServiceName } from './record-types.ts'
+import { infoTargets, isInfoName, type InfoFamily } from './info-catalog.ts'
+import { usesServicePage, type RecordName, type ServiceName } from './record-types.ts'
 
 // Each row must have both a subject and evidence of the requested kind.
 // A generic date, amount or status alone must never select another service's table.
@@ -9,6 +10,7 @@ export type ServiceRule = {
   tabs: string[]
   note: string
   application?: boolean
+  requireHeading?: boolean
 }
 const words = (text: string) => text.split(' ').filter(Boolean)
 const term = '学期 学年 年度 学年学期'
@@ -52,6 +54,170 @@ const paymentItem = '项目名称 费用名称 收费项目 缴费项目 交费�
 const visitTime = '访问日期 来访日期 预约日期 来访时间 入校时间 到访时间 来校日期'
 const visitState = '申请状态 审核状态 审批状态 预约状态 报备状态 状态 审核结果'
 const abroad = '项目名称 研修项目 交流项目 项目类别 项目类型'
+// INFO routes never act on a row. A shared family describes a business object.
+// Generic application/guide fields additionally require the requested heading.
+const progressOnly = (subject: string) =>
+  application(subject, '仅列该事项的流程进度，不含申请内容、经办人、附件或审批意见。', '', '')
+const infoRules: Record<InfoFamily, ServiceRule> = {
+  catalog: view(
+    course,
+    '开课单位 课程类别 课程分类 学分',
+    '英文课程名 更新时间 学时',
+    '课程库当前页，不代表当期开课或有余量。',
+  ),
+  student: view(
+    '专业 专业名称 院系',
+    '年级 学籍状态 培养层次 学制',
+    '培养方式 入学学期',
+    '只核对学籍和培养信息，不含身份资料。',
+  ),
+  grades: view(
+    course + ' Course',
+    '学分 成绩 等级 Credits Grade',
+    term,
+    '仅列页面成绩，不制作或下载成绩单。',
+  ),
+  evaluation: view(
+    course,
+    '课序号 授课老师 任课教师 反馈状态 评教状态',
+    term,
+    '可见课程不代表已完成反馈。不读取评价内容。',
+  ),
+  thesis: view('课题名称', '学年学期 开课院系 指导教师', '课题类型 选题状态', '仅列课题与院系，不代选题。'),
+  award: view(
+    '荣誉名称 奖励名称 奖项名称',
+    '获奖年月 对应奖项 奖励等级 设奖单位 申请状态',
+    term,
+    '核对荣誉项目和批次，不含证明材料。',
+  ),
+  volunteer: view('招生组', '开始自 持续至', '类型 状态', '仅列招生组和时间范围，不确认报名。'),
+  credit: view(
+    course,
+    '办理情况 申请时间 审核状态 认定结果',
+    term + ' 学分',
+    '以校方办理情况为准，不代为申请。',
+  ),
+  lectures: view(
+    '讲座名称 讲座题目 论文题目',
+    '讲座日期 讲座时间 报名时间 提交状态',
+    '地点 学期',
+    '仅核对讲座和论文进度。',
+  ),
+  practice: view(
+    '活动名称 实践项目 项目名称 报名项目',
+    '活动时间 申请状态 报名状态 报名截止时间',
+    term + ' 地点',
+    '仅列活动与进度。',
+  ),
+  major: progressOnly('确认专业 大类名称 拟选专业 所选专业'),
+  registration: progressOnly('注册学期 报到批次 注册类型 报到项目'),
+  certificate: progressOnly('证明类型 证明件类型 预约事项 申请类别'),
+  appeal: progressOnly('诉求类型 报修类型 反馈类别 问题类型 工单类型'),
+  hall: view(
+    '服务名称 事项名称 业务名称',
+    '服务部门 主管部门 受理单位 办理状态 服务类别',
+    '办理时限 服务对象',
+    '仅列可见服务和办理信息。',
+  ),
+  filing: progressOnly('备案类型 备案事项 申请类型 申报事项 审核项目'),
+  template: view(
+    '模板名称 合同类型 文件名称',
+    '版本 更新日期 发布时间 适用范围',
+    '所属单位',
+    '只核对示范文本目录，不下载文件。',
+  ),
+  contract: progressOnly('合同类别 合同类型 审批事项'),
+  claim: progressOnly('报账类型 业务类型 报销类别 申请类型 票据类型'),
+  fees: view(
+    '收费项目 缴费项目 费用名称',
+    '缴费状态 开票状态 交费状态 截止日期',
+    term,
+    '仅列收费状态，不下载发票，不含银行及支付资料。',
+  ),
+  research: progressOnly('成果类别 成果类型 申报批次 申报类别 奖励类别'),
+  paper: view(
+    '论文题目 论文名称 文章标题',
+    '发表日期 期刊名称 发表时间 认领状态 投稿状态',
+    '论文类型',
+    '只列当前可见的题名和状态，不读取全文或作者信息。',
+  ),
+  institute: progressOnly('机构类型 机构类别 申报类别 年审批次'),
+  patent: progressOnly('专利类型 申请类别 专利类别 权利类型'),
+  project: progressOnly('项目类型 项目类别 申报批次 项目阶段'),
+  purchase: view(
+    '采购项目 项目名称 设备名称 资产类别',
+    '采购方式 采购状态 公告日期 截止日期 使用状态',
+    '项目类别',
+    '仅核对公告和流程状态，不读取报价、合同或资产编号。',
+  ),
+  file: view(
+    '资源类型 文件类型 表格名称 资源名称',
+    '更新日期 文件类别 资源类别 发布时间',
+    '版本',
+    '只列目录元数据，不读取文件或代码。',
+  ),
+  survey: view(
+    '问卷名称 调查名称 调查项目',
+    '截止时间 参与状态 填写状态 开始时间',
+    '调查类型',
+    '仅列问卷和状态，不读取答卷。',
+  ),
+  floor: view(
+    '教学楼 楼名 图纸名称',
+    '楼层 图纸类型 更新日期',
+    '校区',
+    '只列平面图目录，不推断教室使用情况。',
+  ),
+  phone: view(
+    '部门名称 单位名称 服务名称',
+    '办公电话 服务电话 值班电话',
+    '校区',
+    '仅机构公开办公电话，不查询个人通讯录。',
+  ),
+  map: view(
+    '服务点名称 服务设施 网点名称',
+    '营业时间 开放时间 服务类别 校区',
+    '楼宇',
+    '仅供查找服务点，开放以现场为准。',
+  ),
+  booking: space('预约场地 活动名称 参观项目 场地名称 预约类型', '', '只列当前预约信息。'),
+  software: view(
+    '软件名称 软件名 镜像名称 Name 频道名称',
+    '软件类别 版本 LastUpdate 更新时间 频道类型',
+    '支持平台 操作系统',
+    '仅核对资源和更新时间，不下载或激活。',
+  ),
+  quota: view(
+    '服务名称 资源类型 模型名称',
+    '剩余额度 已用额度 配额 有效期',
+    '统计周期',
+    '仅核对额度，不读取密钥和对话。',
+  ),
+  visitor: progressOnly('入校类型 来访类型 申请类型 权限类型'),
+  library: view(
+    '资源名称 数据库名称 书名 题名',
+    '资源类型 学科分类 访问方式 课程名称 语种',
+    '出版年',
+    '仅列资源和访问条件，不读取受限全文。',
+  ),
+  policy: view(
+    '制度名称 文件标题 规章名称',
+    '发文单位 发布日期 生效日期 效力状态',
+    '类别',
+    '仅列制度目录，请在原文核对适用范围。',
+  ),
+  guide: view('服务事项 办理事项', '办理时限 服务对象 受理部门', '', '仅核对办理说明，不读取敏感记录。'),
+}
+
+export function serviceRule(name: RecordName) {
+  if (isInfoName(name)) {
+    const family = infoTargets[name][1]
+    const rule = infoRules[family]
+    return rule.application || family === 'guide' ? { ...rule, requireHeading: true } : rule
+  }
+  return usesServicePage(name) ? pageRules[name] : undefined
+}
+
 export const pageRules: Record<ServiceName, ServiceRule> = {
   教学计划完成情况: view(
     '所属课组 课组名称 课组 课程类别 课程属性 ' + course,

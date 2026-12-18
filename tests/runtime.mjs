@@ -23,6 +23,8 @@ await build({
       'handoff',
       'windows-login',
       'directory',
+      'directory-host',
+      'info-catalog',
       'records',
       'record-types',
       'record-pages',

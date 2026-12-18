@@ -3,8 +3,10 @@ import { applicationMenu, dashboard, follow } from './application-menu.ts'
 import { serviceList } from './directory.ts'
 import { check, UnverifiedList, ServiceVerification, ServiceClosed } from './input.ts'
 import type { Portal } from './portal.ts'
-import { usesServicePage, type RecordName, type Sheet } from './record-types.ts'
-import { pageRules, type ServiceRule } from './service-rules.ts'
+import { type RecordName, type Sheet } from './record-types.ts'
+import { infoTarget, infoTargets, isInfoName } from './info-catalog.ts'
+import { infoContent } from './info-content.ts'
+import { serviceRule, type ServiceRule } from './service-rules.ts'
 import { logicalUrl, serviceRoot } from './webvpn.ts'
 
 const fixedFields: Partial<Record<RecordName, string>> = {
@@ -35,6 +37,7 @@ export const entryNames: Partial<Record<RecordName, string>> = {
   招聘信息: '就业信息(招聘信息)',
 }
 export function pageTarget(name: RecordName) {
+  if (isInfoName(name)) return infoTarget(name)
   const label = entryNames[name] ?? name
   return serviceList().find((entry) => entry.name === label)
 }
@@ -48,6 +51,55 @@ function allowed(url: URL) {
     url.hostname !== 'webvpn.tsinghua.edu.cn' &&
     url.hostname !== 'id.tsinghua.edu.cn'
   )
+}
+// Search only the registrar's course catalogue. Never submit a generic form or
+// mistake the default first page for search results when a selector changes.
+async function searchCatalog(page: Page, title: string, signal: AbortSignal, timeout: number) {
+  const expected = 'https://zhjw.cic.tsinghua.edu.cn/kc.kcKcb.do'
+  const current = () => {
+    const url = logicalUrl(new URL(page.url()))
+    return allowed(url) && url.origin + url.pathname === expected
+  }
+  if (!current()) throw new UnverifiedList('未定位到教务课程库，未执行课名检索。')
+  const field = page.locator('form input[name=p_kcm]:visible')
+  const button = page.locator(
+    'form:has(input[name=p_kcm]:visible) input[name=bt][type=button][value*="查询"]:visible',
+  )
+  const options = { signal, timeout: Math.min(timeout, 6500) }
+  const valid =
+    (await field.count()) === 1 &&
+    (await button.count()) === 1 &&
+    (await field.evaluate(
+      (element: HTMLInputElement, root) => {
+        const form = element.form
+        const query = form?.querySelector<HTMLInputElement>('input[name=bt][type=button][value*="查询"]')
+        if (
+          location.origin + location.pathname !== root + 'kc.kcKcb.do' ||
+          element.type !== 'text' ||
+          !form ||
+          form.method !== 'post' ||
+          !form.action.startsWith(root) ||
+          (form.target && form.target !== '_self') ||
+          form.querySelector('input[type=password],input[type=file],textarea') ||
+          query?.form !== form ||
+          query.value.trim() !== '查询' ||
+          !query.getClientRects().length
+        )
+          return false
+        const grid = form.querySelector<HTMLTableElement>('table.table-striped')
+        const columns = Array.from(grid?.rows[0]?.cells ?? []).map((c) => c.innerText.replace(/\s/g, ''))
+        return columns.includes('课程号') && columns.includes('课程名')
+      },
+      serviceRoot(new URL(page.url()), new URL(expected).origin),
+    ))
+  if (!valid) throw new UnverifiedList('课程库查询控件未能核实，未使用默认列表代替检索结果。')
+  await field.fill(title, options)
+  if (!current()) throw new UnverifiedList('教务页面发生变化，请重新查询课程库。')
+  const [response] = await Promise.all([
+    page.waitForNavigation({ ...options, waitUntil: 'domcontentloaded' }),
+    button.click(options),
+  ])
+  if (!response?.ok() || !current()) throw new UnverifiedList('未收到可核实的课程库检索结果。')
 }
 // Only a known information tab or the academic list query, never a row action.
 async function selectList(page: Page, name: RecordName, signal: AbortSignal) {
@@ -126,11 +178,7 @@ async function selectList(page: Page, name: RecordName, signal: AbortSignal) {
     }
     return
   }
-  const labels = usesServicePage(name)
-    ? pageRules[name].tabs
-    : name === '当前借阅'
-      ? ['当前借阅', '在借图书', '借阅列表']
-      : []
+  const labels = serviceRule(name)?.tabs ?? (name === '当前借阅' ? ['当前借阅', '在借图书', '借阅列表'] : [])
   if (!labels.length) return
   if (
     !allowed(url) ||
@@ -359,7 +407,11 @@ function extract({
   rule?: ServiceRule
   label: string
 }) {
-  if (!(location.origin + location.pathname + '/').startsWith(root) || document.querySelector('input[type=password]')) return
+  if (
+    !(location.origin + location.pathname + '/').startsWith(root) ||
+    document.querySelector('input[type=password]')
+  )
+    return
   const visible = (el: Element) =>
     el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible'
   const text = (el: Element) => (visible(el) ? (el as HTMLElement).innerText.trim().replace(/\s+/g, ' ') : '')
@@ -400,6 +452,7 @@ function extract({
     ...Array.from(document.querySelectorAll('h1,h2,h3,.page-title')).slice(0, 10).map(text),
   ]
   const named = scope.some((v) => v.includes(name) || v.includes(label))
+  if (rule?.requireHeading && !named) return
   const valid = (columns: string[], row?: string[]) => {
     const present = columns.filter(
       (c, i) =>
@@ -562,7 +615,10 @@ function extract({
       }
     }
   }
-  const tables = document.querySelectorAll('.el-table,.ant-table,table,[role=grid],[role=table]')
+  const catalog = academic && name === '课程库信息'
+  const tables = document.querySelectorAll(
+    '.el-table,.ant-table,.ui-jqgrid-view,table,[role=grid],[role=table]',
+  )
   let matchedHeader = false
   for (const table of Array.from(tables).slice(0, 60)) {
     if (
@@ -570,6 +626,11 @@ function extract({
       table.closest('[aria-busy=true]') ||
       (rule &&
         table.closest('form') &&
+        !(
+          catalog &&
+          table.matches('table.table-striped') &&
+          !table.querySelector('select,textarea,button,input:not([type=checkbox],[type=radio],[type=hidden])')
+        ) &&
         !(
           academic &&
           (name === '阳光长跑' || name === '文素论文') &&
@@ -581,7 +642,8 @@ function extract({
     const lines = Array.from(table.querySelectorAll('tr,[role=row]')).filter(
       (line) =>
         visible(line) &&
-        (line.closest('.el-table,.ant-table') ?? line.closest('table,[role=grid],[role=table]')) === table,
+        (line.closest('.el-table,.ant-table,.ui-jqgrid-view') ??
+          line.closest('table,[role=grid],[role=table]')) === table,
     )
     for (let i = 0; i < Math.min(5, lines.length); i++) {
       const cells = (line: Element) =>
@@ -596,6 +658,7 @@ function extract({
       const header = headings.map((cell) => normalized(text(cell)))
       const indices = header.flatMap((label, n) => (fields.includes(label) ? [n] : []))
       const columns = indices.map((n) => header[n])
+      if (catalog && (!columns.includes('课程号') || !columns.includes('课程名'))) continue
       if (!valid(columns) || (rule && new Set(columns).size !== columns.length)) continue
       if (name === 'SRT' && !columns.includes('项目名称') && !columns.includes('课题名称')) continue
       if (name === '当前借阅' && !columns.some((c) => ['书名', '题名', '书刊名', '题名与责任者'].includes(c)))
@@ -603,7 +666,7 @@ function extract({
       if (name === '文素讲座' && !columns.some((c) => /^讲座(题目|名称|主题)$/.test(c))) continue
       matchedHeader = true
       const rows: string[][] = []
-      let incomplete = !!more || lines.length - i > 501
+      let incomplete = !!more || lines.length - i > 501 || (catalog && /下一页/.test(text(document.body)))
       // Preserve physical column positions, including hidden columns. Only carry
       // row spans across consecutive rows in the same section of a native table.
       const spans = new Map<number, { cell: Element; last: number }>()
@@ -718,8 +781,9 @@ export async function visibleSheet(
   name: RecordName,
   signal: AbortSignal,
   timeout: number,
+  courseTitle?: string,
 ): Promise<Sheet> {
-  const rule = usesServicePage(name) ? pageRules[name] : undefined
+  const rule = serviceRule(name)
   const fields =
     rule?.fields ??
     (
@@ -735,10 +799,13 @@ export async function visibleSheet(
           ' ',
         )
       : fields)
-  const label = entryNames[name] ?? name
+  const label = isInfoName(name) ? infoTarget(name).name : (entryNames[name] ?? name)
+  const instructionsOnly = isInfoName(name) && infoTargets[name][1] === 'guide'
   await page.waitForLoadState('domcontentloaded', { timeout, signal })
+  if (name === '课程库信息' && courseTitle) await searchCatalog(page, courseTitle, signal, timeout)
   await selectList(page, name, signal)
   const end = Date.now() + Math.min(7500, timeout)
+  const inspectAfter = Date.now() + Math.min(timeout / 2, 900)
   let emptyFrame: string | undefined
   let reason: 'header' | 'application' | 'closed' | undefined
   let closedFrame: string | undefined
@@ -746,6 +813,7 @@ export async function visibleSheet(
     signal.throwIfAborted()
     let currentEmpty: string | undefined
     let currentClosed: string | undefined
+    let guide: Sheet | undefined
     reason = undefined
     const url = logicalUrl(new URL(page.url()))
     if (
@@ -767,15 +835,38 @@ export async function visibleSheet(
       for (const frame of page.frames().slice(0, 10)) {
         const frameURL = logicalUrl(new URL(frame.url(), url))
         if (!allowed(frameURL) || !(await visibleFrame(frame, page, url.origin))) continue
+        const root = serviceRoot(new URL(frame.url()), url.origin)
         const data = await frame
           .evaluate(extract, {
             origin: url.origin,
-            root: serviceRoot(new URL(frame.url()), url.origin),
-            fields, required, name, rule, label,
+            root,
+            fields,
+            required,
+            name,
+            rule,
+            label,
           })
           .catch((e) => {
             if (!/context was destroyed|detached/i.test(String(e))) throw e
           })
+        if ((!data || data === 'header') && isInfoName(name) && Date.now() >= inspectAfter) {
+          const extra = await frame
+            .evaluate(infoContent, { root, name, origin: url.origin, label })
+            .catch((e) => {
+              if (!/context was destroyed|detached/i.test(String(e))) throw e
+            })
+          if (logicalUrl(new URL(page.url())).origin !== url.origin) continue
+          if (extra === 'verification') throw new ServiceVerification(name + '需要在校方页面另行登录。')
+          if (extra === 'closed') {
+            if (closedFrame === frame.url()) throw new ServiceClosed(name + '页面提示当前未开放。')
+            currentClosed = frame.url()
+          } else if (extra)
+            guide = {
+              source: name + ' · ' + url.hostname,
+              ...extra,
+              incompleteSources: [name],
+            }
+        }
         if (data && logicalUrl(new URL(page.url())).origin === url.origin) {
           if (typeof data === 'string') {
             if (data === 'closed') {
@@ -795,9 +886,16 @@ export async function visibleSheet(
             currentEmpty = JSON.stringify([frame.url(), data.columns])
             if (emptyFrame !== currentEmpty) continue
           }
+          if (name === '课程库信息' && courseTitle) {
+            const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s/g, '')
+            const column = data.columns.indexOf('课程名')
+            const keyword = normalize(courseTitle)
+            if (column === -1 || data.rows.some((row) => !normalize(row[column]).includes(keyword)))
+              throw new UnverifiedList('课程库返回的课名与检索词不符，未使用默认列表代替检索结果。')
+          }
           return {
             source: name + ' · ' + url.hostname,
-            incompleteSources: data.incomplete ? [name] : undefined,
+            incompleteSources: data.incomplete || instructionsOnly ? [name] : undefined,
             columns: data.columns,
             rows: data.rows,
             note: rule
@@ -817,6 +915,7 @@ export async function visibleSheet(
         }
       }
     }
+    if (guide && !currentEmpty && !currentClosed) return guide
     emptyFrame = currentEmpty
     closedFrame = currentClosed
     await page.waitForTimeout(300)
@@ -839,6 +938,15 @@ export async function visibleSheet(
     throw new UnverifiedList(
       name + '入口显示申请表，未显示可核对的办理记录。请在办事大厅核对已提交的申请。未填写或提交表单。',
     )
+  if (name === '文化素质课学分申请' || name === '文化素质课论文提交')
+    throw new UnverifiedList(
+      name +
+        '页未显示可核实的记录。已有记录请另查「' +
+        (name === '文化素质课学分申请' ? '文素学分' : '文素论文') +
+        '」。未提交申请或论文。',
+    )
+  if (instructionsOnly)
+    throw new UnverifiedList(name + '未显示可核实的办理说明。请在校方页面核对，插件不读取该项个人明细。')
   throw new UnverifiedList(
     name +
       '未显示可核对的列表。' +
@@ -854,7 +962,12 @@ export async function visibleSheet(
       '不能据此判断没有记录。',
   )
 }
-export async function readService(portal: Portal, name: RecordName, signal: AbortSignal) {
+export async function readService(
+  portal: Portal,
+  name: RecordName,
+  signal: AbortSignal,
+  courseTitle?: string,
+) {
   return portal.readWindow(signal, async (page, timeout) => {
     const library = name === '当前借阅' || name === '预约到书'
     const response = await page.goto(
@@ -876,7 +989,7 @@ export async function readService(portal: Portal, name: RecordName, signal: Abor
     try {
       const dest = await follow(page, target, signal, Math.min(10000, timeout))
       if (dest !== page) opened.add(dest)
-      return await visibleSheet(dest, name, signal, timeout)
+      return await visibleSheet(dest, name, signal, timeout, courseTitle)
     } finally {
       page.off('popup', track)
       await Promise.all(Array.from(opened, (child) => child.close().catch(() => {})))

@@ -266,6 +266,23 @@
 .ot-services .ot-entries a[aria-disabled='true'] {
   opacity: 0.55;
 }
+.ot-query-entry {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.ot-services .ot-query-entry a {
+  flex: 1;
+  border: none;
+  padding-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+.ot-services .ot-query-entry button {
+  align-self: flex-start;
+  margin: 0 8px 8px;
+}
 .ot-entries a span {
   position: absolute;
   top: 12px;

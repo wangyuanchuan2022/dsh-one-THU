@@ -2,11 +2,12 @@ import { checkInput, day, clockSchema, message, UnverifiedList } from './input.t
 import { progress, termPlan, personalProgram, transcript, checkProgramAccess } from './curriculum.ts'
 import { countdown, discussions, dormSpace, exams, fitness, homework } from './study-records.ts'
 import { catalog, publicJobs } from './catalog.ts'
-import { readService } from './record-pages.ts'
+import { entryNames, readService } from './record-pages.ts'
+import { infoGroups } from './info-catalog.ts'
 import { publicRecord } from './public-records.ts'
 import { markIncomplete, semester } from './shared.ts'
 import {
-  recordGroups,
+  coreGroups,
   recordNames,
   recordAliases,
   publicViews,
@@ -126,13 +127,14 @@ async function readSheet(
     case '馆藏检索':
       return catalog(portal.publicBrowser, q.filter!, signal)
     default:
-      return readService(portal, name, signal)
+      return readService(portal, name, signal, name === '课程库信息' ? q.filter : undefined)
   }
 }
 export function resolveRecord(keyword: string): RecordName {
+  checkInput(keyword !== '汇款认领', '同名事项请选择「科研·汇款认领」或「财务·汇款认领」。')
   const name = Object.hasOwn(recordAliases, keyword)
     ? recordAliases[keyword]
-    : recordNames.find((n) => n === keyword)
+    : recordNames.find((n) => n === keyword || entryNames[n] === keyword)
   checkInput(name, '未识别查询项目，请用 records 省略 keyword 查看可用项目。')
   return name
 }
@@ -211,7 +213,9 @@ export function pageSheet(
     rowIds: ids ? visible.map((row) => ids[sheet.rows.indexOf(row)]) : undefined,
     events:
       name === '考试安排'
-        ? visible.map(([date, title, start, end, place]) => eventFacts('考试', date, title, start, end, place))
+        ? visible.map(([date, title, start, end, place]) =>
+            eventFacts('考试', date, title, start, end, place),
+          )
         : undefined,
     note: name === '考试安排' && visible.length ? sheet.note + identityHint : sheet.note,
     name,
@@ -303,16 +307,19 @@ export async function queryRecords(board: Board, q: RecordRequest, request: Abor
       onDate(sheet, name, q.date),
       name,
       q.page,
-      name === '馆藏检索' || name === '作业详情' ? undefined : q.filter,
+      name === '馆藏检索' || name === '作业详情' || name === '课程库信息' ? undefined : q.filter,
     )
   } finally {
     release?.()
   }
 }
 export const recordIndex = {
-  groups: recordGroups,
+  groups: coreGroups,
+  info: Object.fromEntries(
+    Object.entries(infoGroups).map(([group, names]) => [group.slice(7), names.length]),
+  ),
   hint:
-    'keyword 选一项，filter 筛选，page 翻页。仅下方 date 列表中的事项支持日期。作业详情/课程讨论需 courseId。' +
+    'keyword 选一项，filter 筛选，page 翻页。info 补充事项用 services 按分类或名称找 records 查询词。仅下方 date 列表中的事项支持日期。作业详情/课程讨论需 courseId。' +
     Object.keys(publicViews).join('、') +
     '默认公开资料，sync=true 查校内列表。校内字段以当前页为限，未核实不等于无记录。',
   date: datedRecords,

@@ -1,3 +1,5 @@
+import { infoLookup, infoNames, infoTarget } from './info-catalog.ts'
+
 // Only service labels and public landing pages belong here. Never cache a user's
 // menu, links from INFO, application identifiers or login redirects.
 export type Service = { category: string; name: string }
@@ -21,45 +23,28 @@ const common: Record<string, string[]> = {
     '考试安排',
     '全部成绩',
     '培养方案完成情况',
-    '中文成绩单',
-    '英文成绩单',
-    '学籍信息',
     '体测成绩查询',
     '阳光长跑成绩查询',
-    '四六级准考证',
     '培养方案及计划',
     '教学计划完成情况',
     '课程替代',
-    '学生活动申请',
     '缓考申请',
     '转专业申请',
     '免试推研',
-    '大类专业确认',
     '二学位辅修申请',
     '毕业及学位申请（主修专业）',
     '申请辅修学位',
-    '综合论文训练',
-    '课程库信息',
     '开放交流时间',
-    '学生课程学习反馈',
-    '教学建议',
-    '本科生电子成绩单下载（毕业生）',
     '定向生办理在读证明申请',
     '定向生办理成绩单、排名证明申请',
-    '本科生（大四已推本校研究生）办理成绩单、排名证明申请',
     'SRT',
     '文化素质课已听讲座',
-    '文化素质课学分申请',
     '文化素质课申请查询',
-    '文化素质课论文提交',
     '文化素质课论文查询',
-    '奖励资助管理系统',
     '奖励资助申请',
     '国际本科生奖学金',
-    '教室平面图',
     '境外短期研修信息',
     '公派境外修读课程认定',
-    '研究生暂缓注册申请',
     '本科生申请休学',
     '教学楼研讨间预约',
     '学习发展中心小班辅导预约',
@@ -67,71 +52,29 @@ const common: Record<string, string[]> = {
     '学习发展中心工作坊预约',
     '胜因院22号预约',
     '算力平台',
-    '第二成绩单填写',
     '体质测试',
-    '毕业证书证明件制作预约登记',
     '学生申诉申请材料提交',
-    '学生荣誉奖励申请系统',
     '教室状况查看',
     '课表',
     '开课信息',
     '本科生选课',
     '网络学堂',
   ],
-  校园生活: ['网上挂号', '健康体检查询', '餐饮服务', '网上报修', '住宿服务', '电话查询', '体育场馆预约'],
-  财务: [
-    '学费、住宿费电子发票下载',
-    '交费信息',
-    '网上交费',
-    '助学金查询',
-    '收费标准',
-    '银行代发查询',
-    '电子收费大厅',
-    '电子发票(票据)下载',
-    '自助报账',
-    '财务综合服务平台',
-  ],
+  校园生活: ['网上挂号', '餐饮服务', '网上报修', '住宿服务', '体育场馆预约'],
+  财务: ['交费信息', '助学金查询', '收费标准', '电子发票(票据)下载'],
   公共服务: [
     '亲友来访人员报备',
     '临时来访报备',
-    '学生访客（无身份证人员）预约',
-    '集体户口服务',
-    '清华邮箱',
-    '清华云盘',
     '网络账号管理',
-    '软件资源',
-    '信息化用户服务',
     '校园卡综合服务',
-    '调查问卷系统',
-    '师生个人数据档案系统',
-    'DeepSeek服务',
-    '信息化业务咨询和故障报修',
-    '代码托管服务',
-    '在线协作LaTeX编辑',
-    '预约服务',
-    '借书权限开通',
     '研读间/研讨间预约',
     '马杯体育竞赛系统',
-    '电子资源导航服务',
-    '电子资源校外访问',
-    '我们的家园',
-    '清华大学规章制度检索',
-    '电子教学参考书服务',
-    '录音转文本及摘要助手',
     '会议室预定',
-    '校史馆预约服务',
   ],
-  在线服务: [
-    '在线服务系统',
-    '校园接诉即办',
-    '国内学生住宿申请及调整',
-    '招生志愿者申报',
-    '信息化意见建议反馈',
-  ],
+  在线服务: ['国内学生住宿申请及调整'],
   就业离校: ['就业信息(招聘信息)', '就业手续办理', '离校办理'],
-  外事: ['学生海外学习短期项目申请', '国际学生综合信息系统', '国际学生在线入学报到(Online enrollment)'],
+  外事: ['学生海外学习短期项目申请'],
   实验设备: ['实验室安全管理', '仪器共享服务平台'],
-  科研: ['论文认领', '论文发表服务系统', '专利申请', '著作权登记'],
   人事: ['查询档案去向'],
 }
 const publicSites = new Map([
@@ -199,6 +142,17 @@ export const nativePath = (entry: Service) => native.get(entry.name)
 const commonEntries = Object.entries(common).flatMap(([category, names]) =>
   names.map((name) => ({ category, name })),
 )
+export function recordKey(entry: Service) {
+  return (
+    infoLookup(entry) ??
+    (!nativePath(entry) &&
+    Object.hasOwn(common, entry.category) &&
+    common[entry.category].includes(entry.name)
+      ? entry.name
+      : undefined)
+  )
+}
+commonEntries.push(...infoNames.map(infoTarget))
 const supplements = Array.from(publicSites.keys(), (name) => ({ category: '校方网站', name }))
 export function serviceList(live?: Service[]) {
   return [...(live ?? commonEntries), ...supplements]

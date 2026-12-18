@@ -22,7 +22,8 @@ node --test --test-concurrency=1 tests/records.test.mjs tests/recovery.test.mjs 
 
 这一组可单独定位教务和校内页解析问题。完整验收另按[本地复现](#本地复现)构建并测试打包入口。
 
-- 核对本地清单和 [查询目录](CAMPUS-COVERAGE.md#按类别查事项)。当前应有 10 类 66 个事项，12 项支持传日期，5 项可以在公开页和校内来源间切换。切换应清空当前结果，不能静默换来源。
+- 核对本地清单和 [查询目录](CAMPUS-COVERAGE.md#按类别查事项)。原有 10 类 66 项，12 项支持传日期，5 项可以在公开页和校内来源间切换。切换应清空当前结果，不能静默换来源。
+- INFO 补充 12 类 243 项。用当前目录按分类和原名比对 `src/info-catalog.ts` 与 `src/directory.ts`，核对总数 306（另有 4 个网站）。新增位置要核对 `recordKey`、`pageTarget`、字段规则和同名冲突。记录实测范围时分开统计菜单、业务列表和流程说明。禁止存留票据、个人结果及重定向地址。
 - 使用隔离 Chrome 测试可见卡片、合并行、隐藏列、表单控件和明确空表。校方只给表头时返回未核实，显示未开放时保留具体原因。另测部分字段缺失、来访日期与申请日期不同、按日期筛选后跨页。
 - 公开数据测试拦截固定请求，核对未携带凭据、未跟随重定向。餐厅时段核对开始和结束边界，校内小班辅导排除含联系方式的时间说明。
 
@@ -135,6 +136,7 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 | `tests/campus.test.mjs`、`tests/school.test.mjs` | 课表、日程合并、作业、课程资源、空教室、余额恢复、退出与字段筛选 | 合成的页面与数据对象 |
 | `tests/records.test.mjs`、`tests/recovery.test.mjs` | 教务与考试、作业详情、借阅、文素、SRT、票据和首次座位读取恢复 | 模拟响应与离线 Chrome |
 | `tests/service-reads.test.mjs` | 46 项规则、5 个公开来源、同一行核对、来源切换、空表和业务日期 | 匿名请求模拟与离线 Chrome，成功不代表实际校方服务授权 |
+| `tests/info.test.mjs` | INFO 菜单映射、同名分流、教务检索、流程图、数据列和身份字段隔离 | 本机目录及隔离 Chrome，仅验证已覆盖的页面结构 |
 | `tests/directory.test.mjs`、`tests/recording.test.mjs` | 导航授权、引用隔离、录屏场景的时间、人数与快照 | 合成记录和隔离浏览器 |
 | `tests/calendar.test.mjs`、`tests/ratings.test.mjs` | 教学周边界、公开与校内评分的匹配和降级 | 离线数据 |
 | `--chat --directory`、`--chat --recording` | 对话参数纠错与导航拒绝、综合查询回放 | 打包副本、真实 DSH Web 与回环模型 |

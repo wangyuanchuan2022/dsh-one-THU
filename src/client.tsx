@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react'
 import css from './panel.css'
 import gate from './gate.svg'
 import { SportDirectory, CourtBoard, type CourtView } from './sport-panel.tsx'
-import { clearFilters, useFilter } from './panel-state.ts'
+import { clearFilters, prepareInfoQuery, useFilter } from './panel-state.ts'
 import { Services } from './services.tsx'
 import { CampusCall, DirectoryPanel } from './directory-panel.tsx'
 import { RecordPanel } from './record-panel.tsx'
@@ -158,7 +158,14 @@ function ServiceDesk() {
           直接查询
         </button>
       </div>
-      {direct ? <RecordPanel {...recordProps} /> : <DirectoryPanel {...directoryProps} />}
+      {direct ? (
+        <RecordPanel {...recordProps} />
+      ) : (
+        <DirectoryPanel {...directoryProps} select={(key) => {
+          prepareInfoQuery(key)
+          setDirect(true)
+        }} />
+      )}
     </>
   )
 }

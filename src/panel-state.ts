@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react'
+import { infoTargets, type InfoName } from './info-catalog.ts'
 
 // DSH unmounts the slot in chat. Only keep filters in this tab's module.
 // Never retain results, IDs, account data, confirmations or mutation fields.
 const filters = new Map<string, unknown>()
 let generation = 0
+// Applied before mounting RecordPanel. Selecting a query must not read a
+// personal record until the user submits it.
+export function prepareInfoQuery(key: InfoName) {
+  filters.set('directory.recordGroup', 'INFO · ' + infoTargets[key][0])
+  filters.set('directory.recordName', key)
+}
 export function clearFilters() {
   generation++
   filters.clear()

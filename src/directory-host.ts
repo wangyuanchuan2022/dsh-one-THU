@@ -6,6 +6,7 @@ import {
   findServices,
   groupServices,
   nativePath,
+  recordKey,
   schoolAddress,
   serviceList,
   type Service,
@@ -74,10 +75,12 @@ export class Directory {
         }
       : undefined
     if (grant) this.latest.set(owner, grant)
+    const records = matches.map(recordKey).filter(Boolean)
     return {
       source,
       total: entries.length,
       groups,
+      records: records.length ? records : undefined,
       next: offset + matches.length < entries.length ? page + 1 : undefined,
       ...(grant
         ? {
@@ -93,9 +96,11 @@ export class Directory {
           : sync
             ? '换关键词试试。'
             : '可用 sync:true 查本人目录。'
-        : grant
-          ? '可点链接。仅导航，权限以官网为准。'
-          : '可点链接。要代开请按完整名称查询。',
+        : records.length
+          ? '用 topic=records，keyword 选 records 数组中的全名。未核实不能视为空。'
+          : grant
+            ? '可点链接。仅导航，权限以官网为准。'
+            : '可点链接。要代开请按完整名称查询。',
     }
   }
 

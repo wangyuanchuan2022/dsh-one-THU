@@ -168,6 +168,7 @@ Portal.prototype.json=async function(site,path,signal,options={}){
         const campus = data.tools.find((t) => t.name === 'one_thu_campus')
         assert.match(campus.description, /plan.*date.*libraries.*sport/)
         assert.match(campus.description, /records.*keyword.*classrooms.*building.*week/)
+        assert.match(campus.description, /services.*INFO.*records.*keyword/)
         assert.equal(campus.input_schema.properties.sport.type, 'string')
         assert.deepEqual(campus.input_schema.required, ['topic'])
         const value = results.length ? toolText(results.at(-1)) : undefined
@@ -196,6 +197,7 @@ Portal.prototype.json=async function(site,path,signal,options={}){
           name = 'one_thu_campus'
           input = { topic: 'services', keyword: '考场' }
         } else if (results.length === 4 && result.includes('考试安排')) {
+          assert.ok(value.records.includes('考试安排'))
           const ref = result.match(/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i)?.[0]
           name = 'one_thu_action'
           input = { operation: 'guide', items: [{ ref }] }

@@ -24,8 +24,14 @@ export const campusTool = campusQuery.extend({
     .max(80)
     .regex(/^[^\p{C}<>]+$/u)
     .optional()
-    .describe('records结果筛选，馆藏检索必填'),
-  keyword: z.string().trim().min(1).max(64).optional(),
+    .describe('records结果筛选，馆藏检索必填，课程库信息按课名检索教务'),
+  keyword: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe('services 搜 INFO，records 用事项全名或 services 返回的 records 查询词'),
   refresh: z.boolean().optional().describe('仅公开records刷新'),
   sync: z.boolean().optional().describe('services本人目录/calendar补查学期/部分records校内源'),
   page: campusQuery.shape.page.describe('news/services/records/notices 1–100'),

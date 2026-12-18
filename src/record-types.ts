@@ -1,6 +1,7 @@
 import type { Coverage } from './shared.ts'
+import { infoGroups, infoNames, isInfoName, type InfoName } from './info-catalog.ts'
 // Public vocabulary shared by the sidebar and chat. No per-user results in UI storage.
-export const recordGroups = {
+export const coreGroups = {
   培养方案: [
     '学分进度',
     '未完成课组',
@@ -43,7 +44,8 @@ export const recordGroups = {
   科研与交流: ['SRT', '算力平台', '实验室安全管理', '仪器共享服务平台', '境外短期研修信息', '海外项目'],
   就业与离校: ['招聘信息', '就业手续办理', '离校办理', '查询档案去向'],
 } as const
-export const recordNames = Object.values(recordGroups).flat()
+export const recordGroups = { ...coreGroups, ...infoGroups }
+export const recordNames = [...Object.values(coreGroups).flat(), ...infoNames]
 export type RecordName = (typeof recordNames)[number]
 const specializedReaders = [
   '学分进度',
@@ -67,9 +69,10 @@ const specializedReaders = [
   '门户待办',
   'SRT',
 ] as const
-export type ServiceName = Exclude<RecordName, (typeof specializedReaders)[number]>
+export type ServiceName = Exclude<RecordName, InfoName | (typeof specializedReaders)[number]>
 const specialized = new Set<RecordName>(specializedReaders)
-export const usesServicePage = (name: RecordName): name is ServiceName => !specialized.has(name)
+export const usesServicePage = (name: RecordName): name is ServiceName =>
+  !specialized.has(name) && !isInfoName(name)
 // These queries have a separate anonymous source. Never mix it with the user's signed-in records.
 export const publicViews: Partial<Record<ServiceName, string>> = {
   餐饮服务: '食堂及楼层的常规营业时段，不含临时调整。可输入时间（如 12:15），也可加餐厅名。',
@@ -144,6 +147,7 @@ export const recordAliases: Record<string, RecordName> = {
   培养方案及计划: '个人培养方案',
   考试: '考试安排',
   成绩: '全部成绩',
+  体测成绩查询: '体测成绩',
   待办: '门户待办',
   借阅: '当前借阅',
   馆藏: '馆藏检索',

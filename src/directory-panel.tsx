@@ -9,14 +9,17 @@ import {
   type Service,
 } from './directory.ts'
 import { useFilter } from './panel-state.ts'
+import { infoLookup, infoTargets, type InfoName } from './info-catalog.ts'
 
 type Props = {
+  select?: (key: InfoName) => void
   load: () => Promise<Service[]>
   visit: (service: Service) => Promise<{ message: string }>
 }
 const common = serviceList()
 
 type LinksProps = {
+  select?: Props['select']
   entries: Service[]
   busy: boolean
   expanded: boolean
@@ -40,7 +43,7 @@ function Fold({
     </details>
   )
 }
-function ServiceGroups({ entries, busy, expanded, open, compact }: LinksProps) {
+function ServiceGroups({ entries, busy, expanded, open, compact, select }: LinksProps) {
   return (
     <div className={compact ? 'ot-link-list' : 'ot-groups'}>
       {[...groupServices(entries)].map(([category, items]) => (
@@ -59,12 +62,13 @@ function ServiceGroups({ entries, busy, expanded, open, compact }: LinksProps) {
             >
               {items.map((entry, i) => {
                 const address = schoolAddress(entry),
-                  path = nativePath(entry)
+                  path = nativePath(entry),
+                  key = infoLookup(entry)
                 function follow(event: React.MouseEvent) {
                   event.preventDefault()
                   if (!busy) open(entry)
                 }
-                return (
+                const link = (
                   <a
                     key={i}
                     href={serviceHref(entry)}
@@ -97,6 +101,20 @@ function ServiceGroups({ entries, busy, expanded, open, compact }: LinksProps) {
                     )}
                   </a>
                 )
+                if (!key || !select) return link
+                return (
+                  <div className="ot-query-entry" key={i}>
+                    {link}
+                    <button
+                      type="button"
+                      className="ot-text"
+                      onClick={() => select(key)}
+                      aria-label={'插件内查询' + key}
+                    >
+                      {infoTargets[key][1] === 'guide' ? '查看办理说明' : '插件内查询'}
+                    </button>
+                  </div>
+                )
               })}
             </div>
           )}
@@ -106,7 +124,7 @@ function ServiceGroups({ entries, busy, expanded, open, compact }: LinksProps) {
   )
 }
 
-export function DirectoryPanel({ load, visit }: Props) {
+export function DirectoryPanel({ load, visit, select }: Props) {
   const [live, setLive] = useState<Service[]>()
   const [keyword, setKeyword] = useFilter('directory.keyword', '')
   const [category, setCategory] = useState('')
@@ -207,7 +225,7 @@ export function DirectoryPanel({ load, visit }: Props) {
             </button>
           )}
         </div>
-        <p>点选后在校园窗口打开官网。可见的入口可能需要额外授权，申请、缴费等由本人办理。</p>
+        <p>点击名称打开官网。插件内查询可先核对条件，申请、缴费等由本人办理。</p>
         {pending || notice ? (
           <p className="ot-status" role="status">
             {pending || notice}
@@ -231,6 +249,7 @@ export function DirectoryPanel({ load, visit }: Props) {
           expanded={!!keyword || !!category}
           busy={!!pending}
           open={run}
+          select={select}
         />
       </fieldset>
     </section>

@@ -45,7 +45,7 @@ Host 配置只接受 `browser` 和 `queryTimeoutMs`。默认 `auto` 依次尝试
 - 业务接口或独立解析器由 [records.ts](../src/records.ts) 分派，输出统一的列、行、来源、范围提示和缺失来源。
 - 门户业务按 [service-rules.ts](../src/service-rules.ts) 的字段组合和只读标签判断，由 [record-pages.ts](../src/record-pages.ts) 读取当前可见列表。仅有表头、显示申请表或验证页时不能推断零记录。
 - 独立公开来源使用 [public-records.ts](../src/public-records.ts)。双来源项目默认读取公开页，显式传 `sync:true` 时查校内列表。两种范围分开标注，避免拿公开排班回答个人预约。
-- 同步 [使用指南](GUIDE.md#直接查询)、[66 项查询目录](CAMPUS-COVERAGE.md#按类别查事项)和 [Chrome 回归](../tests/service-reads.test.mjs)。新增只读事项不授予写入能力。
+- 同步 [使用指南](GUIDE.md#直接查询)、[查询目录](CAMPUS-COVERAGE.md#按类别查事项)、[Chrome 回归](../tests/service-reads.test.mjs)和 [INFO 回归](../tests/info.test.mjs)。新增只读事项不授予写入能力。
 
 ## 审批、会话与清理
 
