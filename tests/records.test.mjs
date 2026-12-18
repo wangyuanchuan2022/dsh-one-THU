@@ -267,6 +267,12 @@ test('a daily exam query accepts a wider school response but returns only that d
   assert.deepEqual(windows, [['20270109', '20270109']])
   assert.deepEqual(daily.rows, [['2027-01-09', '示例甲', '09:00', '11:00', '', '']])
   const semester = await lib.exams(portal, signal(), undefined, '2026-2027-1')
+  const [single] = lib.pageSheet(daily, '考试安排').events
+  const page = lib.pageSheet(semester, '考试安排', 1, '2027-01-09')
+  assert.equal(page.events.length, page.rows.length)
+  assert.equal(single.id, page.events[0].id)
+  assert.equal(single.interval.start, '09:00')
+  assert.equal(single.id, lib.eventFacts('考试', '2027-01-09', '示例甲', '09:00', '11:00', '').id)
   assert.deepEqual(
     daily.rows,
     semester.rows.filter(([day]) => day === '2027-01-09'),

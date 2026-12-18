@@ -68,6 +68,7 @@ export type SportService = keyof typeof sportServices
 export const compareCourt = new Intl.Collator('zh-CN', { numeric: true }).compare
 export type SportGrid = { title: string; mode: string; courts: string[]; periods: string[] }
 export type Row = {
+  interval?: ReturnType<typeof import('./facts.ts').interval>
   ref: string
   title: string
   detail: string
@@ -77,6 +78,7 @@ export type Row = {
   maxPeople?: number
   floor?: string
   snapshot?: { available: number; total: number }
+  snapshotQuality?: ReturnType<typeof import('./facts.ts').quality> & { scope: 'atQuery'; observedAt: string }
   court?: string
   mode?: string
   started?: boolean
@@ -86,6 +88,17 @@ export type Row = {
 }
 export type ReadTiming = { method: string; ms: number; outcome: string; time: string }
 export type CampusEntry = {
+  id?: string
+  interval?: ReturnType<typeof import('./facts.ts').interval>
+  location?: string
+  buildingInfo?: ReturnType<typeof import('./facts.ts').buildingAt>
+  remainder?: ReturnType<typeof import('./facts.ts').meterReading>
+  usage?: ReturnType<typeof import('./facts.ts').quality> & {
+    value: string
+    measuredAt: null
+    observedAt: string
+  }
+  completion?: ReturnType<typeof import('./facts.ts').quality> & { value: string }
   endTime?: string
   kind: string
   title: string
@@ -116,9 +129,21 @@ export type CampusResult = Coverage & {
   entries: CampusEntry[]
   notes: string[]
   balance?: number
+  balanceReading?: ReturnType<typeof import('./facts.ts').quality> & {
+    value: number
+    observedAt: string
+    measuredAt: null
+  }
   low?: boolean
 }
-export type Lesson = { day: string; hours: string; title: string; detail: string }
+export type Lesson = {
+  day: string
+  hours: string
+  title: string
+  detail: string
+  start?: string
+  end?: string
+}
 type Score = { teacher: string; mean: number; count: number }
 export type Ratings = {
   section?: string
@@ -132,6 +157,7 @@ export type Ratings = {
   source: string
 }
 export type SportPeriod = {
+  interval?: ReturnType<typeof import('./facts.ts').interval>
   period: string
   started?: boolean
   warning?: string

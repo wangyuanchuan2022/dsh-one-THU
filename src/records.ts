@@ -20,6 +20,7 @@ import {
   type RecordPage,
 } from './record-types.ts'
 import type { Board } from './board.ts'
+import { eventFacts, quality } from './facts.ts'
 
 async function readSheet(
   board: Board,
@@ -202,13 +203,20 @@ export function pageSheet(
   checkInput(page === 1 || start < rows.length, '该页超出已读取的结果，请从第 1 页查询。')
   const limit = name === '作业详情' ? 1200 : 160
   const cut = (value: string) => (value.length > limit ? value.slice(0, limit) + '…' : value)
+  const visible = rows.slice(start, start + size)
+  const ids = sheet.rowIds
   return {
     ...sheet,
+    quality: quality(!!sheet.incompleteSources?.length),
+    rowIds: ids ? visible.map((row) => ids[sheet.rows.indexOf(row)]) : undefined,
+    events: name === '考试安排'
+      ? visible.map(([date, title, start, end, place]) => eventFacts('考试', date, title, start, end, place))
+      : undefined,
     name,
     observedAt: new Date(observedAt).toISOString(),
     matches: rows.length,
     page,
-    rows: rows.slice(start, start + size).map((row) => row.map(cut)),
+    rows: visible.map((row) => row.map(cut)),
     next: start + size < rows.length ? page + 1 : undefined,
   }
 }

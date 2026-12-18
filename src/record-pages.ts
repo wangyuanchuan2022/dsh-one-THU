@@ -866,10 +866,8 @@ export async function readService(portal: Portal, name: RecordName, signal: Abor
     const target = pageTarget(name)
     check(target, '未找到匹配的校方事项。')
     const entries = await applicationMenu(page, signal, Math.min(12000, timeout))
-    check(
-      entries.filter((e) => e.name === target.name && e.category === target.category).length === 1,
-      '当前身份未显示唯一的「' + target.name + '」入口。',
-    )
+    if (entries.filter((e) => e.name === target.name && e.category === target.category).length !== 1)
+      throw new UnverifiedList('当前身份未显示唯一的「' + target.name + '」入口，无法核实记录。')
     const opened = new Set<Page>()
     const track = (child: Page) => {
       opened.add(child)

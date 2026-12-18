@@ -1,4 +1,5 @@
 import { emailPrompt } from './handoff.ts'
+import { quality } from './facts.ts'
 import { VenueAccess } from './venues.ts'
 import type { Portal } from './portal.ts'
 import { z } from 'zod'
@@ -410,7 +411,11 @@ export function project(request: Query, data: any): Search {
                     (!seat.segment ? ' · 暂不可在线预约' : '')
                 : '余量待核对',
               active ? ['open'] : [],
-              { snapshot, floor: label.parse(floor.name) },
+              {
+                snapshot,
+                snapshotQuality: { ...quality(true), scope: 'atQuery', observedAt: context.observedAt },
+                floor: label.parse(floor.name),
+              },
             ),
           )
           Object.assign(options.at(-1)!, { segment: seat.segment, from: seat.from, to: seat.to })

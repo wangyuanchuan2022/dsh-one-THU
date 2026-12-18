@@ -9,6 +9,7 @@ export function week(rows: Row[]): Lesson[] {
       return spans.map((span) => ({
         order: span.day * 1440 + span.begin,
         day: span.day === 8 ? '待定' : day(span.day),
+        ...(span.day === 8 ? {} : { start: formatClock(span.begin), end: formatClock(span.end) }),
         hours: span.day === 8 ? '时间待核对' : formatClock(span.begin) + '–' + formatClock(span.end),
         title: row.title,
         detail: row.detail,

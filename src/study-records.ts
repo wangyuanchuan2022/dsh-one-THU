@@ -43,11 +43,7 @@ export async function exams(
     }
   }
   const time = (raw: string) => {
-    const value = raw
-      .trim()
-      .replace(/^(\d):/, '0$1:')
-      .replace(/^(\d{2})(\d{2})$/, '$1:$2')
-    return clockSchema.safeParse(value).success ? value : ''
+    return clockSchema.safeParse(raw).success ? raw : ''
   }
   const rows = items
     .map((r) => [r.date, r.courseName, time(r.startTime), time(r.endTime), plain(r.location)])
@@ -87,7 +83,7 @@ export async function homework(
   signal: AbortSignal,
   filter?: string,
 ): Promise<Sheet> {
-  const items = await assignmentList(portal, course, signal)
+  const { items, complete } = await assignmentList(portal, course, signal)
   const matching = items.filter(
     ({ item }) => !filter || plain(item.bt).toLowerCase().includes(filter.toLowerCase()),
   )
@@ -100,7 +96,7 @@ export async function homework(
     item.sfbj === '是' ? formatSchoolTime(item.bjjzsjStr || item.bjjzsj) || '允许补交' : '',
   ])
   const columns = ['作业', '状态', '截止', '提交时间', '批改时间', '补交截止']
-  let note = '按网络学堂列表状态，未保证完整。用 filter 指定唯一标题可读说明。'
+  let note = (complete ? '已核对各状态列表总数。' : '按网络学堂列表状态，未保证完整。') + '用 filter 指定唯一标题可读说明。'
   if (filter && matching.length === 1) {
     const id = String(matching[0].item.zyid ?? '')
     check(/^[\w.-]{1,100}$/.test(id), '无法确认该条作业标识。')
@@ -122,7 +118,10 @@ export async function homework(
     rows[0].push(plain(body), files.join('、'))
     note = '仅作业说明及其中标注的附件名，未读取答案、评语或文件内容。'
   }
-  return { source: '网络学堂 · 作业详情', columns, rows, note }
+  return {
+    source: '网络学堂 · 作业详情', columns, rows, note, rowIds: matching.map((item) => item.id),
+    incompleteSources: complete ? undefined : ['网络学堂'],
+  }
 }
 export async function discussions(portal: Portal, course: string, signal: AbortSignal): Promise<Sheet> {
   const list = async (path: string, form: Record<string, string>) => {

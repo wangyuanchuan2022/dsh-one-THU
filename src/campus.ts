@@ -1,7 +1,16 @@
 import { z } from 'zod'
-import { createHash } from 'node:crypto'
-import { beijing, markIncomplete, type CampusEntry, type CampusResult } from './shared.ts'
-import { recordsSchema, check, checkInput, day, semester, LoginRequired, message } from './input.ts'
+import { buildingAt, eventFacts, factId, meterReading, quality, type MeterSample } from './facts.ts'
+import { beijing, beijingIso, markIncomplete, type CampusEntry, type CampusResult } from './shared.ts'
+import {
+  recordsSchema,
+  check,
+  checkInput,
+  day,
+  semester,
+  LoginRequired,
+  UnverifiedList,
+  message,
+} from './input.ts'
 import {
   combineTerms,
   eventsBetween,
@@ -31,7 +40,7 @@ export const campusQuery = z.strictObject({
     'buildings',
     'classrooms',
   ]),
-  date: day.optional().describe('北京YYYY-MM-DD。records仅考试安排或清单date列出的事项'),
+  date: day.optional().describe('北京YYYY-MM-DD。records仅清单date所列事项。classrooms勿与week、weekday混传'),
   semester: semester.optional().describe('如2026-2027-1，限calendar/学期计划/考试安排，与date互斥'),
   sync: z.boolean().optional().describe('calendar超出公开范围时选填，联网补查网络学堂学期'),
   courseId: z
@@ -51,7 +60,11 @@ export const campusQuery = z.strictObject({
   period: z.int().min(1).max(6).optional().describe('大节1–6'),
   threshold: z.number().min(0).max(99999).optional().describe('校园卡预警线0–99999元'),
   page: z.int().min(1).max(100).optional().describe('新闻页码'),
-  newsId: z.string().regex(/^[a-f0-9]{16}$/).optional().describe('news 列表返回的资讯标识，传入读单篇正文'),
+  newsId: z
+    .string()
+    .regex(/^[a-f0-9]{16}$/)
+    .optional()
+    .describe('news 列表返回的资讯标识，传入读单篇正文'),
 })
 export type CampusQuery = z.infer<typeof campusQuery>
 type Op = Exclude<CampusQuery['topic'], 'agenda'> | 'schedule' | 'pending' | 'newsDetail'
@@ -69,6 +82,12 @@ const minutes = (x: unknown) => text(x).replace('T', ' ').slice(0, 16)
 const due = (items: Record<string, any>[], source: string): CampusEntry[] =>
   items.map((r) => ({
     kind: '作业',
+    id: r.id ?? factId(source, r.courseName, r.title, r.deadline),
+    completion: {
+      value:
+        r.status || (r.graded ? '已批改' : r.submitted ? '已交' : r.submitted === false ? '未交' : '待核对'),
+      ...quality(r.status === '状态待核对' || (r.submitted == null && !r.graded)),
+    },
     title: text(r.title),
     detail: join(
       source === '雨课堂' && r.exam ? '雨课堂试卷' : source,
@@ -125,9 +144,11 @@ function calendarResult(request: CampusQuery, extra?: Term[]): CampusResult {
 export class Campus {
   private readonly abort = new AbortController()
   private session = new AbortController()
+  private lastReading?: MeterSample
   // Only issue detail requests for entries seen in this login. No bodies or links are cached.
   private readonly news = new Map<string, { id: string; title: string; entry: CampusEntry }>()
   invalidate() {
+    this.lastReading = undefined
     this.news.clear()
     this.session.abort()
     this.session = new AbortController()
@@ -135,6 +156,7 @@ export class Campus {
   private busy = false
   constructor(private readonly read: Read) {}
   close() {
+    this.lastReading = undefined
     this.news.clear()
     this.abort.abort()
   }
@@ -228,26 +250,37 @@ export class Campus {
               markIncomplete(result, '课程')
               notes.push('部分教务日程日期缺失或无效，未计入本周，请核对校方日历。')
             }
-            return events.map((r) => ({
-              kind: /个人|日程|自定义/.test(String(r.category))
+            return events.map((r) => {
+              const kind = /个人|日程|自定义/.test(String(r.category))
                 ? '日程'
                 : /考试/.test(String(r.category))
                   ? '考试'
-                  : '课程',
-              title: text(r.courseName),
-              time: [text(r.date), text(r.startTime)].filter(Boolean).join(' '),
-              ...(r.endTime ? { endTime: text(r.endTime) } : {}),
-              detail: join(
-                r.endTime
-                  ? '至 ' + text(r.endTime)
-                  : r.startSection
-                    ? '第 ' + text(r.startSection) + ' 节'
-                    : '',
-                r.location,
-                r.teacher,
-                r.weekText,
-              ),
-            }))
+                  : '课程'
+              return {
+                kind,
+                ...eventFacts(
+                  kind,
+                  r.date,
+                  text(r.courseName),
+                  text(r.startTime),
+                  text(r.endTime),
+                  text(r.location),
+                ),
+                title: text(r.courseName),
+                time: [text(r.date), text(r.startTime)].filter(Boolean).join(' '),
+                ...(r.endTime ? { endTime: text(r.endTime) } : {}),
+                detail: join(
+                  r.endTime
+                    ? '至 ' + text(r.endTime)
+                    : r.startSection
+                      ? '第 ' + text(r.startSection) + ' 节'
+                      : '',
+                  r.location,
+                  r.teacher,
+                  r.weekText,
+                ),
+              }
+            })
           })
           await part('网络学堂', async () => {
             const courses = await call('courses')
@@ -269,6 +302,7 @@ export class Campus {
                   '课程「' + name + '」的作业',
                   async () => {
                     if (item.status === 'rejected') throw item.reason
+                    if (item.value.complete === false) markIncomplete(result, '网络学堂')
                     return due(rows(item.value), name)
                   },
                   '网络学堂',
@@ -311,10 +345,17 @@ export class Campus {
           const data = await call(request.topic, request.courseId)
           if (data.complete === false) {
             markIncomplete(result, '网络学堂')
-            notes.push('来源未保证列表完整，请在网络学堂核对。')
+            notes.push(
+              request.topic === 'homework'
+                ? '部分作业状态列表未提供可核对的总数或分页不全。保留已读条目，缺席不能推断已交，请在网络学堂核对。'
+                : '来源未保证列表完整，请在网络学堂核对。',
+            )
           }
-          if (request.topic === 'homework') entries.push(...due(rows(data), '学堂'))
-          else
+          if (request.topic === 'homework') {
+            const work = due(rows(data), '学堂')
+            if (work.some((item) => item.completion?.needsVerification)) markIncomplete(result, '网络学堂')
+            entries.push(...work)
+          } else
             for (const resource of rows(data))
               entries.push(
                 request.topic === 'notices'
@@ -324,6 +365,7 @@ export class Campus {
                       title: text(resource.title),
                       detail: join(resource.publisher, resource.important ? '重要' : ''),
                       noticeId: resource.noticeId,
+                      id: resource.noticeId,
                       body: resource.body,
                       bodyIssue: resource.bodyIssue,
                     }
@@ -344,6 +386,12 @@ export class Campus {
           const card = await call('card')
           const balance = z.number().parse(card.balance)
           result.balance = balance
+          result.balanceReading = {
+            value: balance,
+            observedAt: beijingIso() + '+08:00',
+            measuredAt: null,
+            ...quality(false),
+          }
           const threshold = request.threshold ?? 20
           result.low = balance < threshold
           entries.push({
@@ -356,19 +404,54 @@ export class Campus {
         }
         case 'electricity': {
           const account = await call('electricity')
+          operationSignal.throwIfAborted()
+          const value = z.number().parse(account.remainder)
+          const previous = Number.isFinite(account.yesterday)
+            ? { value: account.yesterday, measuredAt: beijing(-1) }
+            : this.lastReading
+          const remainder = meterReading(value, text(account.updateTime), previous)
+          if (remainder.needsVerification) {
+            markIncomplete(result, '宿舍电费')
+            notes.push('当前电量待核验。摘要须保留抄表时间和异常提示，不可据此建议充值或断言欠费。')
+          }
+          if (
+            value > 0 &&
+            !remainder.anomaly &&
+            remainder.measuredAt &&
+            (!this.lastReading?.measuredAt || remainder.measuredAt >= this.lastReading.measuredAt)
+          )
+            this.lastReading = { value, measuredAt: remainder.measuredAt }
+          const uncertain = remainder.anomaly || remainder.stale || value === 0
           entries.push({
             kind: '宿舍电费',
-            time: text(account.updateTime),
-            title: '剩余 ' + z.number().parse(account.remainder) + ' 度',
-            detail: '上次抄表记录',
+            remainder,
+            time: remainder.measuredAt ?? '',
+            title: uncertain ? '当前剩余电量待核验' : '剩余 ' + value + ' 度',
+            detail: join(
+              uncertain ? '页面读数 ' + value + ' 度' : '上次抄表记录',
+              previous && remainder.needsVerification ? '此前读数 ' + previous.value + ' 度' : '',
+              remainder.stale ? '抄表早于今日' : !remainder.measuredAt ? '抄表时间不明' : '',
+              remainder.anomaly ? '读数或时间异常' : '',
+            ),
           })
           break
         }
         case 'network': {
           const network = await call('network')
-          check(text(network.accountBalance), '未找到校园网余额。')
+          if (!text(network.accountBalance))
+            throw new UnverifiedList('未核实校园网账户状态，请检查自助服务页。')
+          if (!text(network.usedBytes)) {
+            markIncomplete(result, '校园网')
+            notes.push('未核实流量用量，不能按零用量处理。')
+          }
           entries.push({
             kind: '校园网',
+            usage: {
+              value: text(network.usedBytes),
+              observedAt: beijingIso() + '+08:00',
+              measuredAt: null,
+              ...quality(!text(network.usedBytes)),
+            },
             time: text(network.settlementDate),
             title: '余额 ' + text(network.accountBalance),
             detail: join(network.productName, network.usedBytes, network.usedSeconds),
@@ -394,8 +477,9 @@ export class Campus {
               detail: join(article.source, article.topped ? '置顶' : ''),
             }
             if (article.id && entry.title) {
-              const key = createHash('sha256').update(JSON.stringify([article.id, article.name])).digest('hex').slice(0, 16)
+              const key = factId(article.id, article.name)
               entry.newsId = key
+              entry.id = factId('news', article.id)
               this.news.delete(key)
               this.news.set(key, { id: article.id, title: article.name, entry: { ...entry } })
               if (this.news.size > 400) this.news.delete(this.news.keys().next().value!)
@@ -408,6 +492,8 @@ export class Campus {
           for (const building of recordsSchema.parse(await call('buildings')))
             entries.push({
               kind: '教学楼',
+              buildingInfo:
+                buildingAt(text(building.name), true) ?? buildingAt(text(building.searchName), true),
               title: text(building.name),
               time: '',
               detail: '第 ' + text(building.weekNumber) + ' 周',
@@ -417,28 +503,57 @@ export class Campus {
           break
         case 'classrooms': {
           checkInput(request.building, '缺少 building，请先用 buildings 取得楼名和教学周。')
-          let { building, week } = request
-          if (week === undefined) {
+          let { building, week, weekday } = request
+          if (request.date) {
+            checkInput(!week && !weekday, '空教室的 date 与 week、weekday 不能混传。')
+            const calendar = schoolWeek(request.date)
+            checkInput(
+              calendar.week && calendar.term?.semester === schoolWeek(beijing()).term?.semester,
+              'date 未落在可核对的当前学期，请用 buildings 核对开放教学周。',
+            )
+            week = calendar.week
+            weekday = new Date(request.date).getUTCDay() || 7
+          }
+          if (week === undefined || request.date) {
             const matches = recordsSchema
               .parse(await call('buildings'))
-              .filter((row) => row.searchName === building || row.name === building)
+              .filter(
+                (row) =>
+                  row.searchName === building ||
+                  row.name === building ||
+                  (request.date &&
+                    buildingAt(building)?.id &&
+                    buildingAt(text(row.name))?.id === buildingAt(building)?.id),
+              )
             checkInput(matches.length === 1, '楼名未唯一匹配，请用 buildings 返回的 building 和 week。')
             building = campusQuery.shape.building.unwrap().parse(matches[0].searchName)
-            week = campusQuery.shape.week.unwrap().parse(matches[0].weekNumber)
-            notes.push('未指定 week，按教务系统返回的第 ' + week + ' 周查询。')
+            week ??= campusQuery.shape.week.unwrap().parse(matches[0].weekNumber)
+            if (!request.date) notes.push('未指定 week，按教务系统返回的第 ' + week + ' 周查询。')
           }
           const timetable = await call('classrooms', building, week)
           check(+timetable.currentWeekNumber === week, '教学周不符，请刷新后确认。')
+          if (request.date && weekday) {
+            const header = text(timetable.datesOfCurrentWeek?.[weekday - 1])
+            const parts = header.match(/^(?:(\d{4})[-/.年])?(\d{1,2})[-/.月](\d{1,2})日?$/)
+            check(
+              parts &&
+                (!parts[1] || parts[1] === request.date.slice(0, 4)) &&
+                parts[2].padStart(2, '0') + '-' + parts[3].padStart(2, '0') === request.date.slice(5),
+              '教务表头日期与 date 未能匹配，不可据此判断空教室。',
+            )
+            notes.push(request.date + ' 已核对第 ' + week + ' 周，周' + '一二三四五六日'[weekday - 1] + '。')
+          }
           for (const room of recordsSchema.parse(timetable.classroomStates)) {
             check(room.status?.length === 42, '无法识别教室占用状态。')
             for (let i = 0; i < 7; i++) {
-              if (request.weekday && request.weekday !== i + 1) continue
+              if (weekday && weekday !== i + 1) continue
               const slots = [1, 2, 3, 4, 5, 6].filter(
                 (p) => (!request.period || request.period === p) && room.status[i * 6 + p - 1] === 5,
               )
               if (slots.length)
                 entries.push({
                   kind: '空教室',
+                  buildingInfo: buildingAt(request.building) ?? buildingAt(building),
                   time: join(timetable.datesOfCurrentWeek[i], '周' + '一二三四五六日'[i]),
                   title: text(room.name),
                   detail: '第 ' + slots.join('、') + ' 大节空闲',

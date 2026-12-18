@@ -2,7 +2,7 @@
 
 [首页](../README.md) · [使用指南](GUIDE.md) · [维护手册](MAINTENANCE.md)
 
-本文对应清华校园 `0.5.1`，支持 DSH `0.2.2-rc.5`、`0.3.0-rc.2` 和 `0.3.0-rc.3`。Web Profile 的链接安装读取构建产物，修改源码后需要重新构建才能生效。
+本文对应清华校园 `0.6.0` 本机包，支持 DSH `0.2.2-rc.5`、`0.3.0-rc.2` 和 `0.3.0-rc.3`。Web Profile 的链接安装读取构建产物，修改源码后需要重新构建才能生效。
 
 ## 插件结构
 
@@ -16,6 +16,7 @@
 | `src/handoff.ts` | 处理各服务的官方认证入口、本人验证提示和活动室办理指引 |
 | `src/sports-page.ts` | 读取体育目录、普通时段、本人预约和抽签记录，核对场地与场次，导航至校方服务 |
 | `src/board.ts`、`src/week.ts` | 管理查询目标、确认单、并发、回查与常规周冲突 |
+| `src/facts.ts` | 比对标识、楼宇别名、北京时间区间和抄表时效 |
 | `src/courses.ts` | 教务学期、中文编码、表格解析、提交表单与回执校验 |
 | `src/reservations.ts`、`src/venues.ts` | 场地可用区间、预约记录、参与人和申请校验 |
 | `src/school.ts`、`src/campus.ts` | 学习与生活读取、日期换算、日程聚合和字段筛选 |
@@ -46,6 +47,7 @@ Host 注入 `connection`、`tools`、`approval`。客户端使用宿主的 React
 | --- | --- |
 | `ok` | 调用正常返回。是否登录看 `connected`，数据范围看来源、分页和提示 |
 | `partial` | 保留已取得的数据。查 `failures`、`incompleteSources`、`notes`、`note`、`message` 或操作回执，不能推断未读部分为空 |
+| `unverified` | 记录或校园网尚未核实。保留 `kind`、`message` 和 `quality`，不覆盖快照，不推断无记录 |
 | `verification`、`closed` | 本人仍需验证或业务未开放。成功打开窗口不代表通过验证 |
 | `denied`、`stopped`、`uncertain` | 本次未获批准、操作停止或结果未知。结果未知应查校方记录，禁止自动重试 |
 | `opened` | 只打开或定位校方页面，后续人工操作以官网记录为准 |
@@ -175,7 +177,15 @@ Host 先生成预览，向 `ctx.approval.request` 传入当前 `agent`、`callId
 | `card` | `threshold` 范围 0–99999，默认 20。`low` 是余额严格低于预警线的结果 |
 | `electricity`、`network` | 宿舍剩余电量、校园网摘要 |
 | `news` | 校内资讯，列表每页最多 20 条，`page` 范围 1–100。传入列表给出的 `newsId` 读单篇正文，正文页码另从 1 开始，按 `nextPage` 续读 |
-| `buildings`、`classrooms` | 必填 `building`，省略 `week` 时从校方楼名列表唯一匹配当前教学周，结果附周次说明。已有 `building`、`week` 时直接查。可筛选 `weekday` 1–7、`period` 1–6，不传 `date` |
+| `buildings`、`classrooms` | 查楼名用 `buildings`。空教室必填 `building`，省略 `week` 默认当前周。可筛选 `weekday` 1–7、`period` 1–6。已识别教学楼可用当前学期 `date` 替代 `week` 和 `weekday`，同时核对楼名、周次和表头日期 |
+
+#### 从查询到摘要
+
+- 电费读取 `entries[0].remainder`。其中 `value` 是页面读数，`measuredAt` 是抄表时间，`observedAt` 是插件查询时间。北京日期早于今天时 `stale=true`。时间不明时保留 `null`。未来时间、负读数、过期零值或此前正值突变为零时标记 `anomaly=true`。缺少比较依据时不能断言没有异常。零值一律待核验。若 `needsVerification=true`，摘要沿用「当前电量待核验」，不可据此建议充值。仅在页面明确标注昨日读数或当前会话已有可比较的正值时提供 `previous`，退出后清除内存记录。
+- 校园卡 `balanceReading`、校园网 `usage`、作业 `completion` 和余座 `snapshotQuality` 随对应字段返回。缺少采集时间时不能把查询时刻当采集时刻。余座只在查询时观察到，到场仍须核实。作业列表覆盖与单条提交状态分开，按网络学堂三个状态逐页核对总数，每类最多五页，未核实不得用缺席推断完成。
+- 用 `agenda`、`homework`、`rain`、`oj` 条目的 `id`，公告的 `noticeId` 和资讯的 `id` 做比对。资讯详情仍使用 `newsId`。考试安排的 `events` 和作业详情的 `rowIds` 与当前页 `rows` 按下标对应。源站缺少标识时，课程、时间和标题等组合字段改变会产生新标识。仅凭列表差异不能认定作业完成或活动取消。
+- `buildingInfo.id` 是插件内的规范标识，`buildings` 同时给出已知别名。仅当两边标识都明确且相等时可称同楼。首批覆盖一至六教及明确标注艺教的蒙民伟楼。未知地点保留原文，不提供通勤分钟数。同楼也不能保证零通勤。
+- 有明确日期和有效起止时刻的日程、考试及场馆时段提供 `interval`。按北京时间读取 `start`、`end`、`crossesMidnight`、`expired` 和 `remainingMinutes`。未开始时为整段长度，进行中按剩余时间向上取整，结束为零。常规周课表仅有星期与时刻，不推断具体日期。场馆须保留整场，已开始不能据此认定还能入场。组合查询优先用 `plan`，保留冲突、部分来源和待核验提示。
 
 #### 资讯推荐
 
@@ -253,7 +263,7 @@ Host 先生成预览，向 `ctx.approval.request` 传入当前 `agent`、`callId
 
 - 先读 `status`。返回 `partial` 时保留可用行，并指出 `incompleteSources` 与 `note` 中的限制。申请表的认定课程清单为空可能同时是部分结果，不能推出本人历史申请为空。
 - `status:"ok"` 且 `matches:0` 只代表当前范围内没有匹配。逐行按下标对应 `columns` 与 `rows`，保留空字段。日期、金额、人数或名额不能根据相邻行补齐。
-- `records` 抛出 `ServiceClosed` 或 `ServiceVerification` 时，工具返回失败标志与 `status:"error"`，具体原因在 `kind:"closed"` 或 `kind:"verification"`。部分选课和研讨间查询会直接返回 `status:"closed"` 或 `status:"verification"`。两类结果都要处理。
+- `records`、`network` 的未核实列表和业务验证在对话中返回 `status:"unverified"`，具体原因在 `kind`。门户未登录、业务关闭、传输异常和格式错误仍按错误处理。面板保留原有验证窗口与 HTTP 错误流程。
 - `kind:"unverified"` 表示缺少可核实的列表或日期。若提示无法核对日期，去掉日期查原表。若只见表头或申请表，说明限制并提供校方入口，不能改成“没有申请”。
 
 ### 查找和打开办事入口

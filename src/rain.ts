@@ -1,5 +1,6 @@
 import { recordsSchema, LoginRequired, ServiceVerification } from './input.ts'
 import type { Portal } from './portal.ts'
+import { factId } from './facts.ts'
 
 type Status = '已批改' | '已交' | '未交' | '部分完成' | '状态待核对'
 type Fields = Record<string, any>
@@ -140,6 +141,7 @@ export async function rainAssignments(
         if (!verified) incompleteStatus = true
       }
       items.push({
+        id: factId('rain', classroom, type, leaf ?? event.id ?? [event.title || content.title, deadline]),
         exam: type === 20,
         title: name(event.title || content.title || content.name || '作业'),
         courseName: name(course.name),

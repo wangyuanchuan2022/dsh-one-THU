@@ -83,6 +83,36 @@ test('course files, announcements and homework are read from the same course wit
   assert.equal(work.pending, true)
   assert.equal(work.time, '2026-12-16 16:00')
 })
+test('homework reconciles bounded pages and uses the same IDs before and after submission', async () => {
+  let bucket = 'Wj',
+    repeat = false,
+    hasTotals = true
+  const campus = campusWith({
+    async json(site, path, signal, options) {
+      const offset = JSON.parse(options.form.aoData).find((p) => p.name === 'iDisplayStart').value
+      const active = path.endsWith(bucket)
+      const row = { bt: '同名作业', zyid: offset && !repeat ? 'second' : 'first', xszyid: bucket }
+      return {
+        object: {
+          aaData: active ? [row] : [],
+          iTotalDisplayRecords: hasTotals ? (active ? 2 : 0) : undefined,
+        },
+      }
+    },
+  })
+  const read = () => campus.query({ topic: 'homework', courseId: 'class1' }, signal)
+  const pending = await read()
+  assert.equal(pending.incompleteSources, undefined)
+  assert.notEqual(pending.entries[0].id, pending.entries[1].id)
+  bucket = 'Ypg'
+  const submitted = await read()
+  assert.equal(submitted.entries[0].id, pending.entries[0].id)
+  assert.equal(submitted.entries[0].completion.value, '已批改')
+  repeat = true
+  assert.deepEqual((await read()).incompleteSources, ['网络学堂'])
+  hasTotals = false
+  assert.deepEqual((await read()).incompleteSources, ['网络学堂'])
+})
 test('news uses only listed IDs, reads one selected body, preserves coverage and expires with the login', async () => {
   const calls = []
   const rows = [
@@ -102,12 +132,21 @@ test('news uses only listed IDs, reads one selected body, preserves coverage and
     },
   })
   let tool
-  lib.register({
-    effect() {},
-    tools: { register(t) { if (t.name === 'one_thu_campus') tool = t } },
-    connection: { fetch: { register() {} } },
-  }, { courses: { portal: {} } }, campus)
-  const ask = async (args) => JSON.parse(await tool.execute({ topic: 'news', ...args }, { agent: {}, signal }))
+  lib.register(
+    {
+      effect() {},
+      tools: {
+        register(t) {
+          if (t.name === 'one_thu_campus') tool = t
+        },
+      },
+      connection: { fetch: { register() {} } },
+    },
+    { courses: { portal: {} } },
+    campus,
+  )
+  const ask = async (args) =>
+    JSON.parse(await tool.execute({ topic: 'news', ...args }, { agent: {}, signal }))
   const list = await ask({ page: 3 })
   assert.equal(calls.length, 1)
   assert.match(calls[0], /currentPage=3$/)
@@ -151,7 +190,13 @@ test('news uses only listed IDs, reads one selected body, preserves coverage and
   assert.equal(calls.length, before)
 })
 test('null portal news body falls back to visible text without reading redirects or leaking diagnostics', async () => {
-  const dto = { xxid: 'n1', bt: '校园活动', nr: null, nr_show: '&lt;p&gt;周四在六教&lt;/p&gt;', nr_en: 'Thursday' }
+  const dto = {
+    xxid: 'n1',
+    bt: '校园活动',
+    nr: null,
+    nr_show: '&lt;p&gt;周四在六教&lt;/p&gt;',
+    nr_en: 'Thursday',
+  }
   const campus = campusWith({
     async json(site, path) {
       assert.equal(site, 'home')
@@ -197,7 +242,13 @@ test('notices decode only course-scoped visible text and chat selects one stable
   const encode = (html) => Buffer.from(html).toString('base64')
   const long = '甲'.repeat(3999) + '🌟尾段'
   const current = [
-    { ggid: 'a', bt: '调课', ggnr: encode('<p>周三 &amp; 周五<br>上午</p><script>secret</script><p hidden>secret</p><a href="secret">教室</a>') },
+    {
+      ggid: 'a',
+      bt: '调课',
+      ggnr: encode(
+        '<p>周三 &amp; 周五<br>上午</p><script>secret</script><p hidden>secret</p><a href="secret">教室</a>',
+      ),
+    },
     { ggid: 'b', bt: '图片', ggnr: encode('<img src="secret">') },
     { ggid: 'c', bt: '损坏', ggnr: '/w==' },
     { ggid: 'd', bt: '空公告' },
@@ -207,7 +258,11 @@ test('notices decode only course-scoped visible text and chat selects one stable
     async json(site, path) {
       assert.equal(site, 'learn')
       assert.match(path, /pageListXsby[WY]gq$/)
-      return { object: { aaData: path.endsWith('Wgq') ? current : [{ ggid: 'old', bt: '调课', ggnr: encode(long) }] } }
+      return {
+        object: {
+          aaData: path.endsWith('Wgq') ? current : [{ ggid: 'old', bt: '调课', ggnr: encode(long) }],
+        },
+      }
     },
   })
   const request = { topic: 'notices', courseId: 'class1' }
@@ -219,11 +274,19 @@ test('notices decode only course-scoped visible text and chat selects one stable
   assert.match(panel.entries[3].bodyIssue, /未取得/)
   assert.doesNotMatch(JSON.stringify(panel), /secret|ggnr|<script/)
   let tool
-  lib.register({
-    effect() {},
-    tools: { register(t) { if (t.name === 'one_thu_campus') tool = t } },
-    connection: { fetch: { register() {} } },
-  }, { courses: { portal: {} } }, campus)
+  lib.register(
+    {
+      effect() {},
+      tools: {
+        register(t) {
+          if (t.name === 'one_thu_campus') tool = t
+        },
+      },
+      connection: { fetch: { register() {} } },
+    },
+    { courses: { portal: {} } },
+    campus,
+  )
   const ask = async (args) => JSON.parse(await tool.execute({ ...request, ...args }, { agent: {}, signal }))
   const list = await ask({})
   assert.equal(list.total, 5)
@@ -251,7 +314,9 @@ test('a malformed or oversized notice cannot obscure neighboring notices or leak
     { ggnr: encoded },
   ]
   const campus = campusWith({
-    async json(_, path) { return { resultList: path.endsWith('Wgq') ? items : [] } },
+    async json(_, path) {
+      return { resultList: path.endsWith('Wgq') ? items : [] }
+    },
   })
   const { entries } = await campus.query({ topic: 'notices', courseId: 'class1' }, signal)
   assert.equal(entries[0].body, undefined)

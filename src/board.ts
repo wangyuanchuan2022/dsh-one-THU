@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { interval } from './facts.ts'
 import { type Courses } from './courses.ts'
 import { type Reservations, type Option } from './reservations.ts'
 import {
@@ -34,8 +35,9 @@ function chatPage(
   warningFor = scheduleWarnings(),
 ) {
   const page = request.page ?? 1
-  const summary = grids && courtSummary(grids, options, warningFor)
   const date = request.date
+  const now = Date.now()
+  const summary = grids && courtSummary(grids, options, warningFor, date, now)
   if (request.summaryOnly) {
     // Keep draws / timed entry alongside the courts, without creating action targets.
     const others = options.filter((option) => !option.row.court)
@@ -44,6 +46,7 @@ function chatPage(
       detail: row.detail,
       info: row.info,
       started: row.started || undefined,
+      interval: date && row.start && row.end ? interval(date, row.start, row.end, now) : undefined,
       warning: warningFor(row.start, row.end) || undefined,
     }))
     return {
@@ -78,6 +81,8 @@ function courtSummary(
   grids: SportGrid[],
   options: Option[],
   warningFor: ReturnType<typeof scheduleWarnings>,
+  date: string | undefined,
+  now: number,
 ) {
   // Labels are validated without NUL in the projection. Keep identically named venues in different modes apart.
   const groups = new Map(grids.map((g) => [g.title + '\0' + g.mode, new Map<string, SportPeriod>()]))
@@ -90,6 +95,7 @@ function courtSummary(
     if (!time) {
       time = {
         period,
+        interval: date && row.start && row.end ? interval(date, row.start, row.end, now) : undefined,
         started: row.started || undefined,
         warning: warningFor(row.start, row.end) || undefined,
         courts: [],
@@ -294,6 +300,8 @@ export class Board {
       const rows = visible.map((option) => {
         const ref = randomUUID(),
           row = { ...option.row, ref }
+        if (request.date && row.start && row.end)
+          row.interval = interval(request.date, row.start, row.end)
         if (row.actions.length)
           this.refs.set(ref, { owner, request, option: { ...option, row: { ...row } }, expires })
         if (request.area !== 'course' && request.action === 'search' && !(view === 'chat' && row.court)) {

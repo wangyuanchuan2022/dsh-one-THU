@@ -67,6 +67,7 @@
 
 | 清华校园插件 | 支持的 DSH 版本 |
 | --- | --- |
+| `0.6.0` | `0.2.2-rc.5`、`0.3.0-rc.2`、`0.3.0-rc.3` |
 | `0.5.2` | `0.2.2-rc.5`、`0.3.0-rc.2`、`0.3.0-rc.3` |
 | `0.5.1` | `0.2.2-rc.5`、`0.3.0-rc.2`、`0.3.0-rc.3` |
 | `0.5.0` | `0.2.2-rc.5`、`0.3.0-rc.2`、`0.3.0-rc.3` |
@@ -78,20 +79,20 @@
 
 ## 安装
 
-推荐从 npm 安装，`latest` 指向 `0.5.1`。在终端运行：
+本地安装包 `dsh-one-thu-0.6.0.tgz` 包含公告和新闻正文、抄表异常提示、日程地点与场次剩余时间。此版本尚未对外发布。见[本地安装步骤](docs/GUIDE.md#安装包与升级)。
+
+需要 npm 公开版本时可运行以下命令，实际版本以仓库为准。
 
 ```sh
 dsh plugin --profile web add dsh-one-thu
 dsh web
 ```
 
-也可从 [GitHub Release v0.5.1](https://github.com/wangyuanchuan2022/dsh-one-THU/releases/tag/v0.5.1) 获取安装包 `dsh-one-thu-0.5.1.tgz`，或从源码构建，见下文。
+也可查看 [GitHub 已发布版本](https://github.com/wangyuanchuan2022/dsh-one-THU/releases)，或从源码构建。
 
 ## 从源码安装
 
-清华校园插件 `0.5.1` 支持 Windows 和 macOS。新功能与升级说明见[0.5.1 变更记录](docs/CHANGELOG.md#051--2026-12-17)。
-
-`0.5.1` 已发布到 npm（`latest` 指向该版本），也随 [GitHub Release](https://github.com/wangyuanchuan2022/dsh-one-THU/releases/tag/v0.5.1) 提供安装包 `dsh-one-thu-0.5.1.tgz`。可用 `dsh plugin --profile web add dsh-one-thu` 从 npm 安装，两种方式选其一，见[使用指南的安装包与升级](docs/GUIDE.md#安装包与升级)。
+清华校园插件支持 Windows 和 macOS。新功能与升级说明见[变更记录](docs/CHANGELOG.md)。
 
 先用 `dsh --version` 与 `node --version` 核对运行环境。插件本身要求 Node.js `>=22.19.0`，运行 DSH 时还需满足对应宿主的要求。
 

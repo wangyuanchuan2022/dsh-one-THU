@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Board } from './board.ts'
+import { buildingAt } from './facts.ts'
 import { campusQuery } from './campus.ts'
 import { beijing, libraries, semester, type CampusResult } from './shared.ts'
 import {
@@ -28,7 +29,11 @@ export const campusTool = campusQuery.extend({
   refresh: z.boolean().optional().describe('仅公开records刷新'),
   sync: z.boolean().optional().describe('services本人目录/calendar补查学期/部分records校内源'),
   page: campusQuery.shape.page.describe('news/services/records/notices 1–100'),
-  noticeId: z.string().regex(/^[a-f0-9]{16}$/).optional().describe('notices 列表返回的公告标识，传入查正文'),
+  noticeId: z
+    .string()
+    .regex(/^[a-f0-9]{16}$/)
+    .optional()
+    .describe('notices 列表返回的公告标识，传入查正文'),
   libraries: z.array(libraryId).min(1).max(6).optional().describe('plan分馆1–6个'),
   sport: query.shape.keyword.describe('plan必填，如北体乒乓球'),
 })
@@ -134,7 +139,12 @@ function parse<S extends z.ZodRawShape>(schema: z.ZodObject<S>, value: unknown, 
     if (typeof key === 'string' && Object.hasOwn(schema.shape, key)) fields.add(key)
   }
   const hint = fields.size ? '字段 ' + [...fields].join('、') : '参数，删除不适用字段'
-  throw new InputError('请核对' + hint + '。' + help)
+  const formats = [
+    fields.has('date') ? 'date 需有效北京日期 YYYY-MM-DD。' : '',
+    fields.has('courseId') ? 'courseId 用 courses 返回的字符串。' : '',
+    fields.has('page') ? 'page 用 1–100 的整数。' : '',
+  ]
+  throw new InputError('请核对' + hint + '。' + formats.join('') + help)
 }
 export function searchInput(input: unknown) {
   const q = parse(query, input)
@@ -195,8 +205,13 @@ export function studyInput(input: unknown) {
   if (q.topic === 'classrooms')
     checkInput(q.building, '缺少 building，请先查 buildings，取其 building 和 week 后查 classrooms。')
   checkInput(
-    !q.date || q.topic === 'calendar' || q.topic === 'agenda',
-    q.topic === 'classrooms' ? '空教室用 week、weekday 和 period 筛选，请去掉 date。' : '该查询不使用 date。',
+    !q.date ||
+      q.topic === 'calendar' ||
+      q.topic === 'agenda' ||
+      (q.topic === 'classrooms' && q.building && buildingAt(q.building) && !q.week && !q.weekday),
+    q.topic === 'classrooms'
+      ? '请用 buildings 核对楼名。可用 week、weekday 和 period 筛选，date 仅用于已识别楼名且不与周次混传。'
+      : '该查询不使用 date。',
   )
   return q
 }
@@ -208,9 +223,13 @@ export function noticeResult(result: CampusResult, noticeId?: string, page = 1) 
     const start = (page - 1) * 60
     checkInput(!start || start < entries.length, '公告页码超出范围，请从第 1 页查询。')
     return {
-      ...coverage, notes, total: entries.length, page,
-      entries: entries.slice(start, start + 60).map(({ kind, title, time, detail, noticeId }) =>
-        ({ kind, title, time, detail, noticeId })),
+      ...coverage,
+      notes,
+      total: entries.length,
+      page,
+      entries: entries
+        .slice(start, start + 60)
+        .map(({ kind, title, time, detail, noticeId }) => ({ kind, title, time, detail, noticeId })),
       nextPage: start + 60 < entries.length ? page + 1 : undefined,
       hint: entries.length ? '读正文请沿用 courseId，加目标 noticeId，正文从第 1 页开始。' : undefined,
     }
@@ -223,9 +242,13 @@ export function noticeResult(result: CampusResult, noticeId?: string, page = 1) 
 export function newsResult(result: CampusResult, newsId?: string, page = 1) {
   if (newsId) return bodyPage(result, page, '信息门户')
   return {
-    ...result, page, total: result.entries.length,
+    ...result,
+    page,
+    total: result.entries.length,
     nextPage: result.entries.length === 20 && page < 100 ? page + 1 : undefined,
-    hint: result.entries.length ? '推荐前用 topic=news 加候选 newsId 逐篇读正文，正文从第 1 页开始。' : undefined,
+    hint: result.entries.length
+      ? '推荐前用 topic=news 加候选 newsId 逐篇读正文，正文从第 1 页开始。'
+      : undefined,
   }
 }
 
@@ -234,7 +257,10 @@ function bodyPage({ entries: [entry], notes, ...coverage }: CampusResult, page: 
   const start = (page - 1) * 4000
   checkInput(!start || start < chars.length, '正文页码超出范围，请从第 1 页查询。')
   return {
-    ...coverage, notes, total: 1, page,
+    ...coverage,
+    notes,
+    total: 1,
+    page,
     entries: [{ ...entry, body: chars.slice(start, start + 4000).join('') || undefined }],
     nextPage: start + 4000 < chars.length ? page + 1 : undefined,
     incompleteSources: entry.bodyIssue ? [source] : coverage.incompleteSources,
@@ -308,6 +334,7 @@ export async function dayPlan(
           floor: r.floor,
           name: r.title,
           ...r.snapshot,
+          snapshotQuality: r.snapshotQuality,
         })),
         note:
           [
@@ -360,7 +387,7 @@ export async function dayPlan(
     seats,
     seatRule: '正文和时间表均写查询时显示的快照，目标时刻实际余座待确认。不可断言全天有座。',
     sport,
-    rule: '排除 scheduleConflict 或 started 为真的场次。保留整场，运动计划另列。仅查询，未预约。',
+    rule: '排除 scheduleConflict 或 started 为真的场次。保留整场，运动计划另列。仅查询，未预约。同楼须双方 buildingInfo.id 已知且匹配，不能推断零通勤。',
     failures,
     incompleteSources: incomplete.size ? [...incomplete] : undefined,
     elapsedMs,

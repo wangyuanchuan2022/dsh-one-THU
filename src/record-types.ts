@@ -107,6 +107,7 @@ export const dateColumns: Partial<Record<ServiceName, readonly string[]>> = {
 }
 export const datedRecords = ['考试安排', ...Object.keys(dateColumns)]
 export type Sheet = Coverage & {
+  rowIds?: string[]
   source: string
   columns: string[]
   rows: string[][]
@@ -114,6 +115,8 @@ export type Sheet = Coverage & {
   summary?: Record<string, string | number>
 }
 export type RecordPage = Sheet & {
+  quality?: ReturnType<typeof import('./facts.ts').quality>
+  events?: ReturnType<typeof import('./facts.ts').eventFacts>[]
   name: RecordName
   page: number
   next?: number

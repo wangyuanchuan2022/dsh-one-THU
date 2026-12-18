@@ -2,7 +2,11 @@
 
 [首页](../README.md) · [使用指南](GUIDE.md) · [接口说明](INTEGRATION.md) · [变更记录](CHANGELOG.md)
 
-## 最近一次验收
+## 0.6.0 本机包验收
+
+执行下方检查，打包后使用同一份压缩包。电费场景使用模拟前日正读数和过期零值，核对模型收到的字段、顶层部分结果标记和折叠状态。模拟模型用于验证传递过程，不能保证真实模型的最终措辞。不要把本机包标记成 npm 或 GitHub 已发布。
+
+## 0.5.1 验收环境
 
 清华校园 `0.5.1` 的 Windows 验收环境使用 Node.js 26.13.1。复测时用同一安装包，分别设置 `DSH_BIN` 指向下方三版宿主，使用系统 Chrome 和隔离的 Web Profile 执行[本地复现](#本地复现)中的六项打包测试。对话使用本地模拟模型与合成数据，不连接真实校园账户。
 
@@ -100,6 +104,7 @@ npm run chat
 npm run chat:sport
 npm run chat:pingpong
 npm run chat:news
+npm run chat:quality
 node tests/smoke.mjs --chat --directory
 node tests/smoke.mjs --chat --recording
 ```
@@ -137,6 +142,7 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 | `npm run chat` | 真实 DSH 对话、工具调用、删除审批卡和拒绝结果 | 使用回环模型和临时解包副本中的离线草稿，禁止向校方写入 |
 | `npm run chat:sport` | DSH 对话中查询体育预约，触发取消审批后拒绝，核对最终结果 | 回环模型与模拟订单，禁止访问真实场馆 |
 | `npm run chat:news` | 资讯列表不带正文，按来源选中同名文章后核对模型收到的正文。面板可展开、收起并保留相邻条目 | 真实 DSH Web、隔离 Chrome、回环模型与模拟门户 |
+| `npm run chat:quality` | 过期零读数保留此前正值、时间、异常与核验标记，摘要不建议充值 | 真实 DSH Web、隔离 Chrome、回环模型与模拟抄表页 |
 | `npm run chat:pingpong` | 对话查询乒乓球，侧栏选分馆、切换球台、检查确认预览并返回、检查窄屏。退出后查课及访问图书馆均须返回 HTTP 400、`kind=portal`、`loginRequired=true` 并显示校园登录提示 | 真实 DSH、回环模型、隔离临时浏览器。仅在解包副本为首次显式临时登录创建离线会话，随即恢复原启动方法，保留退出后的未登录检查 |
 
 本版在 Windows、Node 26.13.1 和上述 DSH 版本验证。安装包的 Web 和对话测试使用隔离环境，不依赖真实校园账户。
@@ -234,6 +240,6 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 - 改操作时同步维护 `shared.ts`、`input.ts`、`board.ts`、服务实现、面板、工具描述、负向测试和接口说明。新增写入须覆盖拒绝、状态变化、失效及重复确认的情况。
 - 升级 DSH 时核对本机 Host 和 UI 契约、审批返回值、精确路由权限及客户端加载行为，再更新 `engines.dsh` 并复测真实 Web 和对话。
 - 每个版本在[兼容表](../README.md#dsh-版本兼容表)、变更记录和 GitHub Release 中都要列出 `engines.dsh` 支持的完整宿主版本。`tests/release.test.mjs` 核对清单、锁文件和文档。
-- 发布前同步包版本、锁文件、说明、变更记录和截图。运行 `npm pack --dry-run` 核对清单，再用 `tar -tzf .\dsh-one-thu-0.5.1.tgz` 确认只有两份构建入口、清单、图标、语言资源和公开文档。
-- npm 采用 staged 发布流程：先占用包名并发布 `0.0.0-stage` 占位包，正式版本经审核后替换。`0.5.1` 已上线，`latest` 指向该版本。确认上线要以 registry 实际版本为准（`npm view dsh-one-thu version` 返回目标版本、`npm view dsh-one-thu@0.5.1` 不再 404），不要只凭 `npm publish` 的 "being processed" 回执判断。
+- 发布前同步包版本、锁文件、说明、变更记录和截图。运行 `npm pack --dry-run` 核对清单，再用 `tar -tzf .\dsh-one-thu-0.6.0.tgz` 确认只有两份构建入口、清单、图标、语言资源和公开文档。
+- 对外发布需另行确认。查询实际 registry 版本和 dist-tag，不能只凭命令回执判断上线。
 - 使用新进程加载目标 Web Profile 验证。不要将完整的宿主配置或含隐私信息的诊断内容贴进提交。保留上一可用版本便于恢复，回退包版本不会撤销学校记录。

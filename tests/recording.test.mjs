@@ -95,6 +95,139 @@ function fixture(read, campus = new lib.Campus(() => assert.fail('unexpected cam
   const run = async (name, args) => JSON.parse(await tools[name].execute(args, { agent, signal }))
   return { search: (q) => run('one_thu_search', q), study: (q) => run('one_thu_campus', q), board, opened }
 }
+test('meter summaries keep stale zeros uncertain and separate query time from school readings', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-18T08:00:00+08:00'))
+  let amount = '735.16'
+  let timestamp = '2026/12/17 1:02:03'
+  const campus = new lib.Campus(
+    lib.schoolReader({
+      async text() {
+        return (
+          '<span id="DetailCtrl1_lblele">' +
+          amount +
+          '</span><span id="DetailCtrl1_lbltime">' +
+          timestamp +
+          '</span>'
+        )
+      },
+    }),
+  )
+  const { study } = fixture(assert.fail, campus)
+  const read = () => study({ topic: 'electricity' })
+  assert.equal((await read()).status, 'partial')
+  amount = '0'
+  const result = await read()
+  assert.equal(result.status, 'partial')
+  assert.match(result.entries[0].title, /待核验/)
+  assert.doesNotMatch(JSON.stringify(result), /剩余 0 度|尽快充值/)
+  assert.deepEqual(result.entries[0].remainder, {
+    value: 0,
+    unit: '度',
+    measuredAt: '2026-12-17T01:02:03+08:00',
+    observedAt: '2026-12-18T08:00:00+08:00',
+    stale: true,
+    anomaly: true,
+    needsVerification: true,
+    completeness: 'partial',
+    previous: { value: 735.16, measuredAt: '2026-12-17T01:02:03+08:00' },
+  })
+  campus.invalidate()
+  timestamp = ''
+  const unknown = (await read()).entries[0].remainder
+  assert.equal(unknown.previous, undefined)
+  assert.equal(unknown.stale, null)
+  assert.equal(unknown.measuredAt, null)
+  timestamp = '2026-12-18 09:00'
+  assert.equal((await read()).entries[0].remainder.anomaly, true)
+  timestamp = '2026-12-18 07:00'
+  assert.equal((await read()).entries[0].remainder.needsVerification, true)
+  amount = '700'
+  assert.equal((await read()).status, 'ok')
+  amount = '0'
+  assert.equal((await read()).entries[0].remainder.anomaly, true)
+  amount = ''
+  await assert.rejects(read(), /剩余电量/)
+})
+test('building aliases, dated classrooms and recurrent IDs agree across tools without assuming zero commute', async (t) => {
+  freeze(t)
+  let header = '12月16'
+  const room = '蒙民伟楼（艺教）212'
+  const { study } = fixture(
+    assert.fail,
+    new lib.Campus(async (op) => {
+      if (op === 'schedule')
+        return [{ date, courseName: '音乐', startTime: '13:30', endTime: '15:05', location: room }]
+      if (op === 'courses') return { rows: [] }
+      if (op === 'buildings') return [{ name: '第六教学楼', searchName: '六教', weekNumber: 14 }]
+      if (op === 'classrooms')
+        return {
+          currentWeekNumber: 14,
+          datesOfCurrentWeek: ['', '', header],
+          classroomStates: [{ name: '6A101', status: Array(42).fill(5) }],
+        }
+      assert.fail(op)
+    }),
+  )
+  const [event] = (await study({ topic: 'agenda', date })).entries
+  assert.equal(event.id, (await study({ topic: 'agenda', date })).entries[0].id)
+  assert.equal(event.buildingInfo.room, '212')
+  assert.equal(event.interval.end, '15:05')
+  const query = { topic: 'classrooms', building: '六教', date }
+  const rooms = await study(query)
+  assert.equal(rooms.entries.length, 1)
+  assert.notEqual(rooms.entries[0].buildingInfo.id, event.buildingInfo.id)
+  assert.equal(lib.sameBuilding(room, '六教'), false)
+  assert.equal(lib.sameBuilding(room, '蒙民伟楼(艺教) 201'), true)
+  assert.equal(lib.sameBuilding('六教6A001', '第六教学楼'), true)
+  assert.equal(lib.sameBuilding('六教附近', '六教'), null)
+  header = '12-17'
+  await assert.rejects(study(query), /日期/)
+  await assert.rejects(study({ ...query, weekday: 2 }), /weekday/)
+})
+test('ongoing sports periods expose exact remaining minutes without collapsing the booking', async (t) => {
+  const now = Date.parse(date + 'T12:33:00+08:00')
+  t.mock.method(Date, 'now', () => now)
+  const { search } = fixture(() => ({
+    available: [{ ...sports.available[0], beginTime: '11:30', endTime: '13:00' }],
+  }))
+  const result = await search({ area: 'sport', action: 'search', keyword: '乒乓球', date })
+  const slot = result.summary[0].times[0]
+  assert.equal(slot.started, true)
+  assert.deepEqual(slot.interval, {
+    start: '11:30',
+    end: '13:00',
+    remainingMinutes: 27,
+    expired: false,
+    crossesMidnight: false,
+  })
+  assert.deepEqual(result.rows[0].interval, slot.interval)
+  assert.equal(lib.interval(date, '11:00', '12:33').expired, true)
+  assert.equal(lib.interval(date, '23:30', '01:00').crossesMidnight, true)
+  assert.equal(lib.interval(date, '23:30', '01:00').remainingMinutes, 90)
+  assert.equal(lib.interval(date, 'invalid', '12:00'), undefined)
+})
+test('unverified portal lists and campus network are not empty or verified results', async () => {
+  const { study, board } = fixture(
+    assert.fail,
+    new lib.Campus(async () => {
+      throw new lib.ServiceVerification('校园网需要验证。')
+    }),
+  )
+  board.courses.portal.hold = () => () => {}
+  board.courses.portal.readWindow = async () => {
+    throw new lib.UnverifiedList('未能核实。')
+  }
+  for (const query of [
+    { topic: 'network' },
+    ...['文素讲座', '当前借阅', '门户待办'].map((keyword) => ({ topic: 'records', keyword })),
+  ]) {
+    const result = await study(query)
+    assert.equal(result.status, 'unverified')
+    assert.equal(result.quality.needsVerification, true)
+    assert.equal(result.rows, undefined)
+    assert.equal(result.total, undefined)
+  }
+})
 test('recording: two people need one continuous hour inside the window, rank distinct rooms after filtering', async (t) => {
   freeze(t)
   let rooms = spaces
@@ -157,7 +290,13 @@ test('recording: seat counts are timestamped snapshots, a segment is not an all-
   assert.equal(result.observedAt, '2026-12-15T10:49:37+08:00')
   assert.deepEqual(result.rows[0].snapshot, { available: 140, total: 140 })
   assert.match(result.rows[0].info, /查询时.*140.*140/)
-  assert.doesNotMatch(JSON.stringify(result.rows), /全天|08:00|22:00/)
+  for (const { snapshotQuality, ...row } of result.rows) {
+    const { observedAt, ...quality } = snapshotQuality
+    assert.equal(observedAt, result.observedAt)
+    assert.equal(quality.scope, 'atQuery')
+    assert.equal(quality.needsVerification, true)
+    assert.doesNotMatch(JSON.stringify({ ...row, quality }), /全天|08:00|22:00/)
+  }
 })
 test('recording: one read-only plan respects dependency order, partial branches and fixed homework dates', async (t) => {
   freeze(t)
@@ -419,15 +558,18 @@ test('plan overlaps independent venue tabs but never overlaps library renewals',
   const entered = Promise.withResolvers()
   const release = Promise.withResolvers()
   const calls = []
-  const { study } = fixture(async (q) => {
-    calls.push(q.library ?? q.area)
-    if (q.area === 'sport') {
-      entered.resolve()
-      return sports
-    }
-    if (q.library === '35') await release.promise
-    return seats
-  }, new lib.Campus(async (op) => (op === 'schedule' ? [] : { rows: [] })))
+  const { study } = fixture(
+    async (q) => {
+      calls.push(q.library ?? q.area)
+      if (q.area === 'sport') {
+        entered.resolve()
+        return sports
+      }
+      if (q.library === '35') await release.promise
+      return seats
+    },
+    new lib.Campus(async (op) => (op === 'schedule' ? [] : { rows: [] })),
+  )
   const result = study({ topic: 'plan', libraries: ['北馆', '西馆'], sport: '乒乓球', date })
   try {
     await entered.promise

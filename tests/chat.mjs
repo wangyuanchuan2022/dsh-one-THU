@@ -23,6 +23,7 @@ export async function chatFixture(
   recording = false,
   directory = false,
   news = false,
+  quality = false,
 ) {
   // Only the extracted copy uses offline school responses. Never touch the workstation's login.
   const now = new Date(Date.now() + 8 * 3600000)
@@ -81,6 +82,8 @@ Portal.prototype.launch=async function(signal, remember, headless){
         : `
 const liveText=Portal.prototype.text
 Portal.prototype.text=async function(site,path,...args){
+ if (site==='dorm' && path.endsWith('electricity_Detail.aspx'))
+   return '<table><tr><td>昨日剩余电量</td><td>735.16 度</td></tr></table><span id="DetailCtrl1_lblele">0</span><span id="DetailCtrl1_lbltime">2025-12-17 01:00</span>'
  if(site==='academic' && path.includes('bks_jxrl_all') && path.includes('p_start_date=20270109&p_end_date=20270109')){
    return JSON.stringify(['20270108','20270109','20270110'].map(nq=>({nq,fl:'考试',nr:'示例考试',kssj:'09:00',jssj:'11:00'})))
  }
@@ -124,7 +127,22 @@ Portal.prototype.json=async function(site,path,signal,options={}){
       results.length,
     )
     if (tools.includes('one_thu_search')) {
-      if (news) {
+      if (quality) {
+        if (!results.length) {
+          name = 'one_thu_campus'
+          input = { topic: 'electricity' }
+        } else {
+          const value = toolText(results[0])
+          assert.equal(value.status, 'partial')
+          const [entry] = value.entries
+          assert.match(entry.title, /待核验/)
+          assert.doesNotMatch(entry.title, /剩余 0/)
+          assert.equal(entry.remainder.previous.value, 735.16)
+          assert.equal(entry.remainder.value, 0)
+          for (const key of ['needsVerification', 'stale', 'anomaly']) assert.equal(entry.remainder[key], true)
+          text = '电量待核验，抄表已过期，不能判断是否需充值。'
+        }
+      } else if (news) {
         const campus = data.tools.find((t) => t.name === 'one_thu_campus')
         assert.match(campus.description, /newsId/)
         assert.equal(campus.input_schema.properties.newsId.type, 'string')
@@ -322,6 +340,15 @@ Portal.prototype.json=async function(site,path,signal,options={}){
         await group.or(summaries).filter({ visible: true }).first().waitFor()
         for (const toggle of await group.all())
           if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
+      }
+      if (quality) {
+        await input.fill('请根据宿舍电费读数判断是否需要充值。')
+        await input.press('Enter')
+        await page.getByText('电量待核验，抄表已过期，不能判断是否需充值。').first().waitFor({ timeout: 60000 })
+        await showCompletedCalls()
+        await summaries.filter({ hasText: /one_thu_campus electricity.*部分结果/ }).first().waitFor()
+        console.log('DSH stale meter snapshot and partial summary verified')
+        return
       }
       if (news) {
         await input.fill('根据校内资讯正文，推荐适合本科生的计算机系讲座。')

@@ -52,9 +52,10 @@ await writeFile(
 await writeFile(
   join(dir, 'probe.mjs'),
   `
-export const inject=['tools','appReady']
+export const inject=['tools','appReady','workspaceController']
 export function apply(ctx) {
   ctx.effect(()=>ctx.appReady.onReady(async ()=>{
+    await ctx.workspaceController.initializeDefault(AbortSignal.timeout(10000))
     const all = ctx.tools.getAll ? ctx.tools.getAll() : ctx.tools.schemas()
     const names = all.filter(t=>t.name.startsWith('one_thu_')).map(t=>t.name).sort()
     const value = await ctx.tools.get('one_thu_search').execute({area:'course',action:'status'}, {agent:{},signal:AbortSignal.timeout(3000)})
@@ -74,12 +75,15 @@ const chat = process.argv.includes('--chat')
       process.argv.includes('--recording'),
       process.argv.includes('--directory'),
       process.argv.includes('--news'),
+      process.argv.includes('--quality'),
     )
   : undefined
 await writeFile(
   join(dir, 'cordis.patch.yml'),
   `${chat ? '- id: llm-deepseek\n  config: { baseURL: "' + chat.baseURL + '" }\n' : ''}- id: ui-settings-models
   config: { credentialOnboarding: false }
+- id: workspace-controller
+  config: { documentsDirectory: ${JSON.stringify(join(home, 'documents'))} }
 - insert:
     - id: campus-probe
       name: ./probe.mjs
@@ -114,10 +118,12 @@ try {
   let url
   for (let i = 0; i < 1200; i++) {
     url = output.match(/dsh web: (http:\/\/(?:127\.0\.0\.1|localhost):\d+\S*)/)?.[1]
-    if (url || child.exitCode !== null) break
+    // HTTP can listen before the workspace and tools are ready for a first turn.
+    if ((url && output.includes('CAMPUS_RESULT ')) || child.exitCode !== null) break
     await delay(100)
   }
   assert.ok(url, 'DSH startup failed')
+  assert.match(output, /CAMPUS_RESULT /, 'DSH profile did not initialize')
   browser = await chromium.launch({ channel: 'chrome', headless: true })
   page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1376, height: 840 } })
   const errors = []

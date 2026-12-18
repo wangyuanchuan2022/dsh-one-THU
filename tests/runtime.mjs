@@ -11,6 +11,7 @@ await build({
     contents: [
       'ratings',
       'shared',
+      'facts',
       'input',
       'board',
       'index',

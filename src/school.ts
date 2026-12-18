@@ -1,5 +1,5 @@
 import { beijingIso } from './shared.ts'
-import { createHash } from 'node:crypto'
+import { factId } from './facts.ts'
 import { load } from 'cheerio/slim'
 import { z } from 'zod'
 import { recordsSchema, check, Notice, day, semester } from './input.ts'
@@ -84,12 +84,17 @@ function noticeBody(value: unknown) {
 
 function readableBody(html: string, source: '网络学堂' | '信息门户') {
   const $ = load(html)
-  $('head,script,style,noscript,template,form,input,textarea,iframe,object,embed,svg,[hidden],[aria-hidden=true]').remove()
-  $('[style]').filter((_, el) => /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test($(el).attr('style')!)).remove()
+  $(
+    'head,script,style,noscript,template,form,input,textarea,iframe,object,embed,svg,[hidden],[aria-hidden=true]',
+  ).remove()
+  $('[style]')
+    .filter((_, el) => /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test($(el).attr('style')!))
+    .remove()
   const images = $('img').length > 0
   $('br,p,li,div,tr,h1,h2,h3,h4,h5,h6').after('\n')
   $('td,th').after(' ')
-  const plain = $.root().text()
+  const plain = $.root()
+    .text()
     .replace(/[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ')
     .replace(/[^\S\n]+/g, ' ')
     .replace(/ *\n[ \n]*/g, '\n')
@@ -139,7 +144,10 @@ function newsContent(dto: Record<string, unknown>) {
     break
   }
   const files = Array.isArray(dto.fjs_template) ? dto.fjs_template : []
-  const attachments = files.slice(0, 20).map((file) => newsTitle(file?.wjmc).slice(0, 160)).filter(Boolean)
+  const attachments = files
+    .slice(0, 20)
+    .map((file) => newsTitle(file?.wjmc).slice(0, 160))
+    .filter(Boolean)
   if (!body) {
     const redirect = typeof dto.zxurl === 'string' && /^(?:https?:\/\/|\/)/i.test(dto.zxurl.trim())
     if (linkOnly || redirect || (Array.isArray(dto.ljs_template) && dto.ljs_template.length))
@@ -155,10 +163,14 @@ function newsContent(dto: Record<string, unknown>) {
 }
 
 async function newsDetail(portal: Portal, id: unknown, title: unknown, signal: AbortSignal) {
-  const response = await portal.json('home', newsRoot + 'detail?xxid=' + part(id) + '&preview=', signal, { csrf: true })
+  const response = await portal.json('home', newsRoot + 'detail?xxid=' + part(id) + '&preview=', signal, {
+    csrf: true,
+  })
   const dto = response?.object?.xxDto
-  check(dto && (dto.xxid == null || String(dto.xxid) === id) && title && articleTitle(dto) === title,
-    '资讯详情未匹配，请刷新清华新闻列表后重查，外链资讯请在信息门户核对。')
+  check(
+    dto && (dto.xxid == null || String(dto.xxid) === id) && title && articleTitle(dto) === title,
+    '资讯详情未匹配，请刷新清华新闻列表后重查，外链资讯请在信息门户核对。',
+  )
   return newsContent(dto)
 }
 
@@ -222,11 +234,11 @@ async function learning(portal: Portal, operation: string, id: unknown, signal: 
           const title = name(notice.bt || notice.ggbt)
           const publishTime = formatSchoolTime(notice.fbsjStr || notice.fbsj)
           // Bind a selection to the course and notice, never its position in a changing list.
-          const noticeId = createHash('sha256')
-            .update(JSON.stringify([course, notice.ggid || notice.id || [title, publishTime, notice.ggnr]]))
-            .digest('hex').slice(0, 16)
+          const noticeId = factId(course, notice.ggid || notice.id || [title, publishTime, notice.ggnr])
           items.push({
-            noticeId, title, publishTime,
+            noticeId,
+            title,
+            publishTime,
             publisher: notice.fbrxm,
             important: Number(notice.sfqd) === 1,
             ...noticeBody(notice.ggnr),
@@ -238,9 +250,11 @@ async function learning(portal: Portal, operation: string, id: unknown, signal: 
     }
     return { rows: items }
   }
+  const assignments = await assignmentList(portal, course, signal, operation === 'pending')
   return {
-    complete: false,
-    rows: (await assignmentList(portal, course, signal, operation === 'pending')).map(({ item, state }) => ({
+    complete: assignments.complete,
+    rows: assignments.items.map(({ item, state, id }) => ({
+      id,
       title: name(item.bt),
       deadline: formatSchoolTime(item.jzsjStr || item.jzsj),
       submitted: state !== 'Wj',
@@ -251,21 +265,58 @@ async function learning(portal: Portal, operation: string, id: unknown, signal: 
 export async function assignmentList(portal: Portal, course: string, signal: AbortSignal, pending = false) {
   const ids = new Set<string>()
   const items = []
+  let complete = true
   for (const state of pending ? ['Wj'] : ['Ypg', 'Yjwg', 'Wj']) {
-    const group = pageRows(
-      await portal.json('learn', '/b/wlxt/kczy/zy/student/zyList' + state, signal, {
+    let offset = 0
+    let total: number | undefined
+    for (let page = 0; page < 5; page++) {
+      signal.throwIfAborted()
+      const params = [
+        { name: 'wlkcid', value: course },
+        { name: 'iDisplayStart', value: offset },
+        { name: 'iDisplayLength', value: 100 },
+      ]
+      const response = await portal.json('learn', '/b/wlxt/kczy/zy/student/zyList' + state, signal, {
         csrf: true,
-        form: { aoData: JSON.stringify([{ name: 'wlkcid', value: course }]) },
-      }),
-    )
-    for (const assignment of group) {
-      const id = String(assignment.xszyid || assignment.zyid || '')
-      if (id && ids.has(id)) continue
-      ids.add(id)
-      items.push({ item: assignment, state })
+        form: { aoData: JSON.stringify(params) },
+      })
+      const group = pageRows(response)
+      const data = response?.object ?? response?.resultList ?? response
+      const count = data?.iTotalDisplayRecords ?? data?.iTotalRecords ?? data?.recordsFiltered
+      const expected = /^\d+$/.test(String(count)) ? Number(count) : undefined
+      const before = items.length
+      for (const assignment of group) {
+        if (assignment.wlkcid != null && String(assignment.wlkcid) !== course) {
+          complete = false
+          continue
+        }
+        const key = assignment.zyid || assignment.xszyid
+        const id = factId(
+          'learn',
+          course,
+          key ? String(key) : [name(assignment.bt), assignment.jzsjStr || assignment.jzsj],
+        )
+        if (ids.has(id)) {
+          complete = false
+          if (key) continue
+        }
+        ids.add(id)
+        items.push({ item: assignment, state, id })
+      }
+      offset += group.length
+      if (expected === undefined || (total !== undefined && total !== expected) || offset > expected) {
+        complete = false
+        break
+      }
+      if (offset === expected) break
+      if (items.length === before || page === 4) {
+        complete = false
+        break
+      }
+      total = expected
     }
   }
-  return items
+  return { items, complete }
 }
 
 async function ojAssignments(portal: Portal, signal: AbortSignal) {
@@ -285,6 +336,7 @@ async function ojAssignments(portal: Portal, signal: AbortSignal) {
       const contest = result.context ?? result.data?.context
       check(contest?.schedule, 'OJ 未返回作业时间。')
       items.push({
+        id: factId('oj', course._id, contestEntry._id),
         title: name(contestEntry.title || contest.metadata?.title),
         courseName: name(course.title),
         deadline: formatSchoolTime(contest.schedule.effectiveEndAt ?? contest.schedule.endAt),
@@ -298,6 +350,13 @@ async function ojAssignments(portal: Portal, signal: AbortSignal) {
 
 export function schoolSchedule(raw: string) {
   const json = raw.trim().replace(/^m\s*\(([\s\S]+)\)\s*;?$/, '$1')
+  const clock = (value: unknown) =>
+    String(value ?? '')
+      .trim()
+      .replace('：', ':')
+      .replace(/^(\d):/, '0$1:')
+      .replace(/^(\d{2})(\d{2})$/, '$1:$2')
+      .slice(0, 5)
   return recordsSchema.parse(JSON.parse(json)).map((r) => {
     const category = String(r.fl || r.FL || '课程')
     return {
@@ -305,12 +364,8 @@ export function schoolSchedule(raw: string) {
       courseName: name(r.nr || r.NR || r.kcm || r.KCM),
       teacher: r.jsxm ?? r.JSXM,
       date: String(r.nq || r.NQ || r.PXRQ || '').replace(/^(\d{4})(\d\d)(\d\d)$/, '$1-$2-$3'),
-      startTime: String(r.kssj || r.KSSJ || '')
-        .replace('：', ':')
-        .slice(0, 5),
-      endTime: String(r.jssj || r.JSSJ || '')
-        .replace('：', ':')
-        .slice(0, 5),
+      startTime: clock(r.kssj || r.KSSJ),
+      endTime: clock(r.jssj || r.JSSJ),
       location: r.dd ?? r.DD ?? r.JSMC,
       weekText: r.zc ?? r.ZC,
       startSection: String(r.jc || r.JC || '').split('-')[0],
@@ -434,10 +489,26 @@ export function schoolReader(portal: Portal): Read {
             gbk: true,
           }),
         )
-        const amount = $('[id$="DetailCtrl1_lblele"]').first().text().trim()
-        check(amount && Number.isFinite(Number(amount)), '电费页面未显示剩余电量。')
+        const reading = $('[id$="DetailCtrl1_lblele"]')
+        const amount = reading.text().trim()
+        check(
+          reading.length === 1 && /^-?\d+(?:\.\d+)?$/.test(amount),
+          '电费页面未显示唯一可核对的剩余电量。',
+        )
+        const yesterday = $('tr')
+          .toArray()
+          .flatMap((row) => {
+            const cells = $(row)
+              .children('td,th')
+              .toArray()
+              .map((cell) => $(cell).text().trim())
+            const index = cells.findIndex((label) => /^昨日剩余电量[：:]?$/.test(label))
+            const value = index < 0 ? undefined : cells[index + 1]?.match(/^(\d+(?:\.\d+)?)\s*度?$/)?.[1]
+            return value ? [Number(value)] : []
+          })
         return {
           remainder: Number(amount),
+          yesterday: yesterday.length === 1 ? yesterday[0] : undefined,
           updateTime: $('[id$="DetailCtrl1_lbltime"]').first().text().trim(),
         }
       }
