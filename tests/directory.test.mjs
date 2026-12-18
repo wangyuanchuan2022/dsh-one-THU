@@ -34,6 +34,10 @@ test('DSH services are read-only, paged and require an owner-bound, single-use g
   let route,
     allow = 'deny'
   const portal = {
+    hold: () => () => {},
+    readWindow: async () => {
+      throw new lib.ServicePermission('当前身份无权限')
+    },
     directory: async (signal, target) => {
       if (target) {
         opened.push(target)
@@ -64,6 +68,14 @@ test('DSH services are read-only, paged and require an owner-bound, single-use g
   const visit = (ref, who = exec) =>
     tools.one_thu_action.execute({ operation: 'guide', items: [{ ref }] }, who)
   const page = await search({})
+  const limited = JSON.parse(
+    await tools.one_thu_campus.execute({ topic: 'records', keyword: '网站上线内容审核备案' }, exec),
+  )
+  assert.equal(limited.status, 'unverified')
+  assert.equal(limited.kind, 'permission')
+  assert.ok(limited.quality.needsVerification)
+  assert.equal(limited.rows, undefined)
+  assert.match(limited.hint, /不要自动重登/)
   assert.equal(
     Object.values(page.categories).reduce((n, value) => n + value, 0),
     lib.serviceList().length,

@@ -35,9 +35,87 @@ export function infoContent({
   }
   if (all('input[type=password],.login-content,.form-signin-heading').length) return 'verification' as const
   const host = new URL(origin).hostname
+  if (
+    host === 'thos.tsinghua.edu.cn' &&
+    all('p,.alert,.error-message').some((el) => {
+      const warning = text(el)
+      if (el.childElementCount || warning.length > 44 || !/无权限/.test(warning)) return false
+      const hint = el.nextElementSibling
+      return (
+        warning.includes('请联系管理员') ||
+        (hint?.matches('p') && text(hint).length < 45 && text(hint).includes('请联系管理员'))
+      )
+    })
+  )
+    return 'permission' as const
   const list = (column: string, values: string[], note: string) => {
     const rows = [...new Set(values.filter(Boolean))].slice(0, 100).map((v) => [v])
     if (rows.length) return { columns: [column], rows, note }
+  }
+  if (host === '84859.tsinghua.edu.cn' && name === '信息化业务在线咨询')
+    return list('咨询分类', all('.menu-item .menu-name').map(text), '当前咨询菜单，不包含对话、工单或答复。')
+  if (host === 'sbcgczxxfb.sysc.tsinghua.edu.cn' && name === '采购信息公开') {
+    const rows = all('ul.textlist > li').flatMap((item) => {
+      const title = text(item.querySelector('a'))
+      if (!title || /合同|金额|万元|报价|人民币|联系人|电话/.test(title)) return []
+      const date = text(item.querySelector(':scope > span')).match(
+        /^\[?((?:\d{4}[-/.])?\d{1,2}[-/.]\d{1,2})\]?$/,
+      )?.[1]
+      return [[title, date ?? '']]
+    })
+    if (rows.length)
+      return {
+        columns: ['公告标题', '页面日期'],
+        rows: rows.slice(0, 100),
+        note: '仅列公开栏目中的公告标题，不读取附件、合同或报价。日期未显示时留空。',
+      }
+  }
+  if (host === 'kyybgxx.cic.tsinghua.edu.cn') {
+    const publicLabel = (link: Element | null) => {
+      const title = text(link)
+      return title.length > 2 &&
+        !/合同|经费|财务|预算|金额|万元|报价|人民币|公示|名单|联系人|电话|账号|开户|银行|薪酬|报销|发票|报账|报帐/.test(
+          title,
+        )
+        ? title
+        : ''
+    }
+    if (name === '科研表格下载')
+      return list(
+        '表格目录',
+        all('table.MsoNormalTable td a').map(publicLabel),
+        '仅列页面可见的表格目录，不打开附件，不含合同与财务材料。',
+      )
+    if (name === '科研办公网') {
+      const rows = all('tr').flatMap((row) => {
+        if (row.querySelector('table,input,textarea,button,select') || row.querySelectorAll('a').length !== 1)
+          return []
+        const title = publicLabel(row.querySelector('a'))
+        const date = text(row).match(
+          /(?:^|[\s\[（(])((?:\d{4}[-/.])?\d{1,2}[-/.]\d{1,2})(?:$|[\s\]）)])/,
+        )?.[1]
+        return title && date ? [[title, date]] : []
+      })
+      if (rows.length)
+        return {
+          columns: ['办公通知标题', '页面日期'],
+          rows: rows.slice(0, 80),
+          note: '仅列首页带日期的通知索引，不读取正文或附件，不补推年份。',
+        }
+    }
+  }
+  if (host === 'dygl.cic.tsinghua.edu.cn' && name === '校机关服务满意度调查') {
+    const groups = all('table tr').filter(
+      (row) =>
+        !row.querySelector('table') &&
+        Array.from(row.querySelectorAll('input[type=radio]')).filter(visible).length >= 2,
+    )
+    if (groups.length)
+      return {
+        columns: ['页面结构', '可见行数'],
+        rows: [['单选项', String(groups.length)]],
+        note: '仅统计带单选项的可见行，未读取题目、答案或提交状态，不能据此推断是否已完成。',
+      }
   }
   if (
     host === 'zhlwxlgl.tsinghua.edu.cn' &&

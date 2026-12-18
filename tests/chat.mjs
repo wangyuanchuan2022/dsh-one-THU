@@ -81,6 +81,11 @@ Portal.prototype.launch=async function(signal, remember, headless){
 `
         : `
 const liveText=Portal.prototype.text
+${directory ? `const originalReadWindow=Portal.prototype.readWindow
+Portal.prototype.readWindow=async function(){
+  Portal.prototype.readWindow=originalReadWindow
+  throw new ServicePermission('当前身份无权限，请核对业务角色。')
+}` : ''}
 Portal.prototype.text=async function(site,path,...args){
  if (site==='dorm' && path.endsWith('electricity_Detail.aspx'))
    return '<table><tr><td>昨日剩余电量</td><td>735.16 度</td></tr></table><span id="DetailCtrl1_lblele">0</span><span id="DetailCtrl1_lbltime">2025-12-17 01:00</span>'
@@ -195,8 +200,13 @@ Portal.prototype.json=async function(site,path,signal,options={}){
           input = { topic: 'records', keyword: '未完成课组' }
         } else if (results.length === 3 && result.includes('示例计算课组') && result.includes('差学分')) {
           name = 'one_thu_campus'
+          input = { topic: 'records', keyword: '网站上线内容审核备案' }
+        } else if (results.length === 4 && value.kind === 'permission' && value.status === 'unverified') {
+          assert.equal(value.quality.needsVerification, true)
+          assert.equal(value.rows, undefined)
+          name = 'one_thu_campus'
           input = { topic: 'services', keyword: '考场' }
-        } else if (results.length === 4 && result.includes('考试安排')) {
+        } else if (results.length === 5 && result.includes('考试安排')) {
           assert.ok(value.records.includes('考试安排'))
           const ref = result.match(/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i)?.[0]
           name = 'one_thu_action'
@@ -380,11 +390,12 @@ Portal.prototype.json=async function(site,path,signal,options={}){
         return
       }
       if (directory) {
-        await input.fill('查 2027 年 1 月 9 日的考试和我的未完成课组，再从办事导航里找到考场查询，帮我打开。')
+        await input.fill('查 2027 年 1 月 9 日的考试、我的未完成课组和网站备案状态，再从办事导航里找到考场查询，帮我打开。')
         await input.press('Enter')
         const deny = page.getByRole('button', { name: /拒绝/ }).first()
         await deny.waitFor({ timeout: 60000 })
         await summaries.filter({ hasText: '教务日历 · 2027-01-09' }).first().waitFor()
+        await summaries.filter({ hasText: 'one_thu_campus records · 当前身份无权限' }).first().waitFor()
         await page.getByRole('alert').filter({ hasText: '二选一' }).first().waitFor()
         const services = summaries.filter({ hasText: 'one_thu_campus services · 已返回' }).first()
         await services.waitFor()
@@ -395,7 +406,7 @@ Portal.prototype.json=async function(site,path,signal,options={}){
             bodies: calls.filter((el) => el.querySelector('table,pre,.ot-link-list')).length,
           }))
         console.log('Folded calls', await folded())
-        assert.deepEqual(await folded(), { calls: 5, descendants: 5, bodies: 0 })
+        assert.deepEqual(await folded(), { calls: 6, descendants: 6, bodies: 0 })
         const link = page.getByRole('link', { name: '打开考试安排（学习）' }).first()
         await link.waitFor({ state: 'hidden' })
         await services.click()
@@ -420,7 +431,7 @@ Portal.prototype.json=async function(site,path,signal,options={}){
           .filter({ hasText: /one_thu_action guide.*未批准，未执行/ })
           .first()
           .waitFor()
-        assert.equal(await summaries.count(), 5)
+        assert.equal(await summaries.count(), 6)
         await services.click()
         await summaries.filter({ hasText: '教务 · 培养方案完成情况' }).first().click()
         await link.waitFor({ state: 'hidden' })
@@ -429,7 +440,7 @@ Portal.prototype.json=async function(site,path,signal,options={}){
           .first()
           .waitFor({ state: 'detached' })
         console.log('Folded after inspection', await folded())
-        assert.deepEqual(await folded(), { calls: 5, descendants: 5, bodies: 0 })
+        assert.deepEqual(await folded(), { calls: 6, descendants: 6, bodies: 0 })
         await services.click()
         await link.waitFor()
         await services.click()
@@ -443,7 +454,7 @@ Portal.prototype.json=async function(site,path,signal,options={}){
             (expected) => {
               const rows = [...document.querySelectorAll('.ot-tool-call > summary')]
               return (
-                rows.length === 5 &&
+                rows.length === 6 &&
                 rows.every(
                   (row) =>
                     getComputedStyle(row).color === expected && getComputedStyle(row).fontWeight === '400',

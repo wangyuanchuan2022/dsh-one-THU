@@ -10,12 +10,14 @@ export function checkInput(test: unknown, msg: string): asserts test {
 export class LoginRequired extends Notice {}
 export class ServiceVerification extends Notice {}
 export class ServiceClosed extends Notice {}
+export class ServicePermission extends Notice {}
 export function failureKind(error: unknown) {
   if (error instanceof InputError) return 'input'
   if (error instanceof UnverifiedList) return 'unverified'
   if (error instanceof LoginRequired) return 'portal'
   if (error instanceof ServiceVerification) return 'verification'
   if (error instanceof ServiceClosed) return 'closed'
+  if (error instanceof ServicePermission) return 'permission'
   if (error instanceof z.ZodError || error instanceof SyntaxError) return 'response'
   if (error instanceof Error) {
     if (/TimeoutError|timed? ?out|timeout|超时/i.test(error.name + ' ' + error.message)) return 'timeout'

@@ -140,6 +140,7 @@ export function register(ctx: Host, board: Board, campus = new Campus(schoolRead
       outcome = {
         input: '参数有误',
         unverified: '列表未核实',
+        permission: '当前身份无权限',
         portal: '门户待登录',
         verification: '业务待验证',
         closed: '业务未开放',
@@ -433,7 +434,7 @@ export function register(ctx: Host, board: Board, campus = new Campus(schoolRead
         const topic = (args as { topic?: string } | null)?.topic
         if (
           (topic === 'records' || topic === 'network') &&
-          (kind === 'unverified' || kind === 'verification')
+          (kind === 'unverified' || kind === 'verification' || kind === 'permission')
         )
           return toolText(
             {
@@ -441,7 +442,9 @@ export function register(ctx: Host, board: Board, campus = new Campus(schoolRead
               kind,
               message: readMessage(e),
               quality: quality(true),
-              hint: '未核实，不代表没有记录。保留待核验提示，勿以空值覆盖快照。',
+              hint: kind === 'permission'
+                ? '校方限制当前身份。不要自动重登或推测业务状态。'
+                : '未核实，不代表没有记录。保留待核验提示，勿以空值覆盖快照。',
             },
             'unverified',
           )

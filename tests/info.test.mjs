@@ -118,6 +118,58 @@ async function fixture(t) {
   await ctx.route('**/*', (r) => r.fulfill({ contentType: 'text/html;charset=utf-8', body: '<html></html>' }))
   return ctx.newPage()
 }
+test('unit portals distinguish role restrictions, public indexes, consultation and survey structure', async (t) => {
+  const page = await fixture(t)
+  const read = async (host, name, html) => {
+    await page.goto('https://' + host + '.tsinghua.edu.cn/')
+    await page.setContent(html)
+    return lib.visibleSheet(page, name, AbortSignal.timeout(5000), 540)
+  }
+  const denied = '<p>当前身份无权限</p><p>如有疑问请联系管理员</p>'
+  await assert.rejects(
+    read('thos', '网站上线内容审核备案', denied),
+    (e) => lib.failureKind(e) === 'permission',
+  )
+  await assert.rejects(
+    read('thos', '网站上线内容审核备案', '<p>说明文档提到无权限</p>'),
+    (e) => lib.failureKind(e) === 'unverified',
+  )
+  await assert.rejects(
+    read('other', '网站上线内容审核备案', denied),
+    (e) => lib.failureKind(e) === 'unverified',
+  )
+  const notices =
+    '<ul class="textlist"><li><a href="/private">试验设备采购公告</a><span>12-15</span></li>' +
+    '<li><a>采购合同 private</a></li><li hidden><a>private</a></li></ul>'
+  const purchase = await read('sbcgczxxfb.sysc', '采购信息公开', notices)
+  assert.deepEqual(purchase.rows, [['试验设备采购公告', '12-15']])
+  assert.deepEqual(purchase.incompleteSources, ['采购信息公开'])
+  const docs = await read(
+    'kyybgxx.cic',
+    '科研表格下载',
+    '<table class="MsoNormalTable"><tr><td><a href="/private">标准申请表</a><a>财务资料</a></td></tr></table>',
+  )
+  assert.deepEqual(docs.rows, [['标准申请表']])
+  const office = await read(
+    'kyybgxx.cic',
+    '科研办公网',
+    '<table><tr><td><a>科研平台开放通知</a></td><td>12-19</td></tr><tr><td><a>合同签订</a></td><td>12-12</td></tr></table>',
+  )
+  assert.deepEqual(office.rows, [['科研平台开放通知', '12-19']])
+  const services = await read(
+    '84859',
+    '信息化业务在线咨询',
+    '<div class="menu-item"><div class="menu-name">账号服务</div><p>private</p></div>',
+  )
+  assert.deepEqual(services.rows, [['账号服务']])
+  const survey = await read(
+    'dygl.cic',
+    '校机关服务满意度调查',
+    '<table><tr><td>private<input type="radio" checked value="private"><input type="radio"></td></tr></table>',
+  )
+  assert.deepEqual(survey.rows, [['单选项', '1']])
+  assert.doesNotMatch(JSON.stringify([docs, office, services, purchase, survey]), /private/)
+})
 test('workflow diagrams and service directories stay partial and distinct from personal status', async (t) => {
   const page = await fixture(t)
   const read = async (host, name, html) => {

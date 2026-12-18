@@ -1,7 +1,7 @@
 import type { Frame, Page } from 'playwright'
 import { applicationMenu, dashboard, follow } from './application-menu.ts'
 import { serviceList } from './directory.ts'
-import { check, UnverifiedList, ServiceVerification, ServiceClosed } from './input.ts'
+import { check, UnverifiedList, ServiceVerification, ServiceClosed, ServicePermission } from './input.ts'
 import type { Portal } from './portal.ts'
 import { type RecordName, type Sheet } from './record-types.ts'
 import { infoTarget, infoTargets, isInfoName } from './info-catalog.ts'
@@ -857,6 +857,8 @@ export async function visibleSheet(
             })
           if (logicalUrl(new URL(page.url())).origin !== url.origin) continue
           if (extra === 'verification') throw new ServiceVerification(name + '需要在校方页面另行登录。')
+          if (extra === 'permission')
+            throw new ServicePermission(name + '页面提示当前身份无权限。请联系业务管理员核对角色，无需反复登录。')
           if (extra === 'closed') {
             if (closedFrame === frame.url()) throw new ServiceClosed(name + '页面提示当前未开放。')
             currentClosed = frame.url()

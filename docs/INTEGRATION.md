@@ -268,6 +268,8 @@ function propose(event, previous, complete) {
 | `courseId` | 作业详情和课程讨论必填，先用 `courses` 取得。其他事项不接受此字段 |
 | `sync` | 仅用于五项双来源查询。省略或传 `false` 查公开页，传 `true` 查校内列表。此含义只适用于 `records` |
 
+办理门户明确拒绝当前身份访问并提示联系管理员时，返回 `status=unverified`、`kind=permission` 和 `quality.needsVerification=true`。提示用户核对角色，停止自动重试。不要重新发起校园登录，也不能表示为零条记录。
+
 选择项和字段均由宿主验证，模型不能指定网址、页面选择器、方案标识、学生身份或任意表单。查询不生成 `ref`。以下请求分别演示课组缺口、课程筛选和单日考试查询。
 
 ```json

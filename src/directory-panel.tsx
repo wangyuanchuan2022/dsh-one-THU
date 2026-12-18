@@ -268,6 +268,7 @@ type ViewProps = { tool: string; phase: string; block: CallBlock; inspect?: () =
 const states: Record<string, string> = {
   input: '参数有误',
   unverified: '列表未核实',
+  permission: '当前身份无权限',
   portal: '门户待登录',
   partial: '部分结果',
   verification: '待本人验证',
@@ -312,7 +313,10 @@ export function CampusCall({ tool, phase, block, inspect, load, visit }: ViewPro
     Array.isArray(value.rows)
       ? value
       : undefined
-  const status = block.isError ? value?.kind : value?.status
+  const status =
+    block.isError || (value?.status === 'unverified' && value.kind === 'permission')
+      ? value?.kind
+      : value?.status
   const state = stopped
     ? '已停止'
     : !done
