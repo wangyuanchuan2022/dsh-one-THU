@@ -89,6 +89,8 @@ test('one_thu_search survives failed initial read and delayed hover, retains the
   audit.failNext = true
   const partial = await run()
   assert.match(partial.message, /不完整|部分/)
+  assert.match(partial.message, /北体兵乓球.*重查/)
+  assert.equal(partial.status, 'partial')
   assert.deepEqual(
     partial.rows.map((x) => x.court),
     ['乒2'],

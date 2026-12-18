@@ -74,18 +74,58 @@ export function seatBookings(html: string) {
 }
 
 class WebSportsRequired extends Notice {}
+
+// Share the previous one-venue peak of three requests across the whole search.
+// Stop admitting work on an authorization change and drain all active reads
+// before the caller navigates the shared tab or releases the operation lock.
+function sportsReader(signal: AbortSignal) {
+  const queue: Array<() => void> = []
+  let active = 0
+  let stop: Notice | undefined
+  function checkActive() {
+    signal.throwIfAborted()
+    if (stop) throw stop
+  }
+  async function run<T>(read: () => Promise<T>): Promise<T> {
+    if (active === 3) await new Promise<void>((resolve) => queue.push(resolve))
+    else active++
+    try {
+      checkActive()
+      return await read()
+    } catch (error) {
+      if (error instanceof LoginRequired || error instanceof ServiceVerification) stop = error
+      if (error instanceof WebSportsRequired) stop ??= error
+      throw error
+    } finally {
+      const next = queue.shift()
+      if (next) next()
+      else active--
+    }
+  }
+  return { run, checkActive }
+}
+
 export class VenueAccess {
   constructor(private readonly portal: Portal) {}
   private async venue(site: 'space' | 'sport', path: string, signal: AbortSignal, body?: object) {
     const base = site === 'space' ? '/ic-web/' : '/venue/site/api/'
-    const envelope = await this.portal.json(site, base + path, signal, { body, client: true })
-    if (site === 'sport' && String(envelope?.errorCode) === '1130002')
-      throw new WebSportsRequired('学校仅允许通过场馆页面操作，请在校园窗口核对。')
-    check(
-      envelope?.code === 0 && !envelope.errorCode && envelope.success !== false && !envelope.error,
-      '校方场馆服务未确认请求，请检查校园窗口的授权和开放状态。',
-    )
-    return envelope.data
+    const started = performance.now()
+    const stage = site === 'sport' ? '体育接口' : '研讨间接口'
+    try {
+      const envelope = await this.portal.json(site, base + path, signal, { body, client: true })
+      if (site === 'sport' && String(envelope?.errorCode) === '1130002')
+        throw new WebSportsRequired('学校仅允许通过场馆页面操作，请在校园窗口核对。')
+      check(
+        envelope?.code === 0 && !envelope.errorCode && envelope.success !== false && !envelope.error,
+        '校方场馆服务未确认请求，请检查校园窗口的授权和开放状态。',
+      )
+      if (performance.now() - started >= 500) this.portal.onVenueStep?.(stage, '已返回', started)
+      return envelope.data
+    } catch (error) {
+      if (!signal.aborted)
+        this.portal.onVenueStep?.(stage, error instanceof WebSportsRequired ? '转校方网页' : '失败', started)
+      throw error
+    }
   }
   private space(path: string, signal: AbortSignal) {
     return this.venue('space', path, signal)
@@ -295,9 +335,6 @@ export class VenueAccess {
   }
   private async sports(request: Query, signal: AbortSignal) {
     check(request.keyword, '请填写运动或场馆。')
-    const available: Data[] = [],
-      lottery: Data[] = [],
-      errors: string[] = []
     let catalog
     try {
       catalog = await this.sport('site/scene/list', signal)
@@ -319,17 +356,22 @@ export class VenueAccess {
       normalizeSport(String(scene.sceneName)).includes(keyword),
     )
     const includeDraws = !request.court && !request.start
-    let completed = 0
-    for (const scene of scenes.slice(0, 10)) {
+    const { run, checkActive } = sportsReader(signal)
+    const read = (path: string, body?: object) => run(() => this.sport(path, signal, body))
+    const readScene = async (scene: Data) => {
+      const available: Data[] = [],
+        lottery: Data[] = [],
+        errors: string[] = []
+      const result = { available, lottery, errors, completed: false }
       const sceneUuid = key(scene.uuid),
         sceneName = scene.sceneName
-      const checkDraw = () => this.sport('lottery/scene?sceneUuid=' + sceneUuid, signal)
+      const checkDraw = () => read('lottery/scene?sceneUuid=' + sceneUuid)
       let drawStatus: PromiseSettledResult<unknown> | undefined
       // Only after successful metadata reads. Both calls must settle before
       // switching to the school page, even when one of the two fails.
       const readSlots = async (path: string, params: object) => {
         const [slots, draw] = await Promise.allSettled([
-          this.sport(path, signal, params),
+          read(path, params),
           includeDraws ? checkDraw() : undefined,
         ])
         signal.throwIfAborted()
@@ -352,9 +394,9 @@ export class VenueAccess {
           // Independent read-only metadata for one scene. Drain all requests before
           // switching to the official page or releasing the area's operation lock.
           const metadata = await Promise.allSettled([
-            this.sport('site/devKind/list?uuid=' + sceneUuid, signal),
-            this.sport('site/chooseByType?siteType=BUILDING&sceneUuid=' + sceneUuid, signal),
-            this.sport('site/scene/detail?uuid=' + sceneUuid, signal),
+            read('site/devKind/list?uuid=' + sceneUuid),
+            read('site/chooseByType?siteType=BUILDING&sceneUuid=' + sceneUuid),
+            read('site/scene/detail?uuid=' + sceneUuid),
           ])
           signal.throwIfAborted()
           const failures = metadata.filter((r) => r.status === 'rejected')
@@ -391,17 +433,16 @@ export class VenueAccess {
           )
             errors.push(sceneName)
         }
-        completed++
-      } catch (e) {
-        signal.throwIfAborted()
-        if (e instanceof WebSportsRequired) throw e
+        result.completed = true
+      } catch {
+        checkActive()
         errors.push(sceneName)
       }
-      if (!includeDraws) continue
+      if (!includeDraws) return result
       try {
         if (drawStatus?.status === 'rejected') throw drawStatus.reason
-        if (!(drawStatus ? drawStatus.value : await checkDraw())) continue
-        const drawCatalog = await this.sport('lottery/plans', signal, {
+        if (!(drawStatus ? drawStatus.value : await checkDraw())) return result
+        const drawCatalog = await read('lottery/plans', {
           sceneUuid,
           siteIds: [],
           pageNum: 1,
@@ -411,7 +452,7 @@ export class VenueAccess {
         })
         const plans = []
         for (const item of records(drawCatalog)) {
-          const plan = await this.draw(item.lotteryUuid, request.date!, signal)
+          const plan = await run(() => this.draw(item.lotteryUuid, request.date!, signal))
           if (plan.choice)
             plans.push({
               title: plan.title,
@@ -422,14 +463,23 @@ export class VenueAccess {
             })
         }
         lottery.push({ sceneName, plans })
-      } catch (e) {
-        signal.throwIfAborted()
-        if (e instanceof WebSportsRequired) throw e
+      } catch {
+        checkActive()
         errors.push(sceneName)
       }
+      return result
     }
+    const settled = await Promise.allSettled(scenes.slice(0, 10).map(readScene))
+    checkActive()
+    const results = settled.map((item) => {
+      if (item.status === 'rejected') throw item.reason
+      return item.value
+    })
+    const available = results.flatMap((item) => item.available)
+    const lottery = results.flatMap((item) => item.lottery)
+    const errors = results.flatMap((item) => item.errors)
     check(
-      !scenes.length || completed || lottery.some((x) => x.plans.length),
+      !scenes.length || results.some((item) => item.completed) || lottery.some((x) => x.plans.length),
       '未能取得体育场馆时段，请检查校园窗口授权。',
     )
     return { available, lottery, errors, partial: scenes.length > 10 }

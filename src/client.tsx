@@ -1125,7 +1125,7 @@ function Diagnostics() {
       }}
     >
       <summary>最近查询与耗时</summary>
-      <p>北京时间 · 仅统计插件调用，不含模型等待或记忆检索。仅保留本次运行最近 24 条。</p>
+      <p>北京时间 · 仅保留最近 24 条。场馆分步耗时已计入查询总耗时，部分步骤并行。这里不含模型等待或记忆检索。</p>
       <button type="button" className="ot-text" onClick={refresh}>
         刷新记录
       </button>

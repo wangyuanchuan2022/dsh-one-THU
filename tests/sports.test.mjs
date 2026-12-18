@@ -20,9 +20,10 @@ const state = (id, day, free = true) => ({
 
 // A small school SPA with menu subitems already visible, a default date that
 // can differ from the query, and a calendar that loads after its first list.
-function html(days) {
+function html(days, keepLoading = false, four = false) {
   return (
-    '<body><div id="main"></div><script>const days=' +
+    '<body><div id="main"></div><script>const four=' + JSON.stringify(four) +
+    ', keepLoading=' + JSON.stringify(keepLoading) + ', days=' +
     JSON.stringify(days) +
     ';(' +
     function site() {
@@ -67,7 +68,7 @@ function html(days) {
             filter.className = 'main-filter-left-li-tabs-loading'
             await fetchList(id === 'swim' ? 'reserve/cross/detail' : 'reserve/current/page', { day, id })
             root.dataset.day = day
-            setTimeout(() => (filter.className = ''), 240)
+            if (!keepLoading) setTimeout(() => (filter.className = ''), 240)
           }
           pick(days[0]).then(() =>
             setTimeout(() => {
@@ -116,6 +117,7 @@ function html(days) {
               [
                 ['one', '甲馆羽毛球'],
                 ['two', '乙馆羽毛球'],
+                ...(four ? [['three', '丙馆羽毛球'], ['four', '丁馆羽毛球']] : []),
               ],
             ],
             ['游泳', [['swim', '游泳馆']]],
@@ -281,6 +283,59 @@ test('web sports walks multiple venues and delayed days, switches between orders
   await p.close()
   assert.equal(portal.sportsWebOnly, false)
 })
+test('background web searches overlap at most two calendars, drain on auth and close the helper', async (t) => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  t.after(() => browser.close())
+  const ctx = await browser.newContext({ offline: true, serviceWorkers: 'block' })
+  const page = await ctx.newPage()
+  let mode = 'single'
+  const calls = []
+  const unexpected = []
+  let peak = 0
+  await ctx.route('**/*', async (route) => {
+    const u = new URL(route.request().url())
+    const helper = route.request().frame().page() !== page
+    peak = Math.max(peak, ctx.pages().length)
+    if (u.pathname === '/venue/') {
+      if (helper && mode === 'fallback') return route.abort()
+      return route.fulfill({ contentType: 'text/html;charset=utf-8', body: html([lib.beijing(), date], false, true) })
+    }
+    if (!u.pathname.endsWith('/current/page')) {
+      unexpected.push(u.pathname)
+      return route.abort()
+    }
+    const id = u.searchParams.get('id')
+    const day = u.searchParams.get('day')
+    calls.push({ id, day, helper })
+    if (mode === 'auth' && helper) return route.fulfill({ status: 403, json: {} })
+    if (mode === 'partial' && id === 'two') return route.fulfill({ status: 503, json: {} })
+    await new Promise((resolve) => setTimeout(resolve, id === 'one' ? 200 : 110))
+    return route.fulfill({ json: ok({ total: 1, records: [state(id, day)] }) }).catch(() => {})
+  })
+  for (mode of ['single', 'dual', 'fallback', 'partial', 'auth']) {
+    if (mode !== 'single') lib.backgroundAuth.set(ctx, {})
+    calls.length = peak = 0
+    const start = performance.now()
+    const read = lib.sportsPage(page, search(), signal())
+    if (mode === 'auth') {
+      await assert.rejects(read, lib.ServiceVerification)
+      assert.equal(lib.backgroundAuth.get(ctx).site, 'sport')
+      assert.ok(calls.every((c) => ['one', 'two'].includes(c.id)))
+    } else {
+      const result = await read
+      t.diagnostic(mode + ' web four venues ms ' + Math.round(performance.now() - start))
+      const ids = ['one', 'two', 'three', 'four'].filter((id) => mode !== 'partial' || id !== 'two')
+      assert.deepEqual(result.errors, mode === 'partial' ? ['乙馆羽毛球'] : [])
+      assert.deepEqual(result.available.filter((r) => !r.blocked).map((r) => r.sceneUuid), ids)
+      assert.ok(result.available.every((r) => r.date === date))
+      assert.equal(calls.length, mode === 'partial' ? 7 : 8)
+      assert.equal(calls.some((c) => c.helper), ['dual', 'partial'].includes(mode))
+    }
+    assert.equal(peak, mode === 'single' ? 1 : 2)
+    assert.deepEqual(ctx.pages(), [page])
+    assert.deepEqual(unexpected, [])
+  }
+})
 test('official web-only response during scene lookup switches paths, cancellation never retries', async () => {
   let pageReads = 0,
     writes = 0
@@ -389,6 +444,77 @@ test('a cancelled browser read releases the lock, drops its late response and ca
   assert.equal(p.listenerCount('request'), count)
   assert.equal(n, 4)
 })
+test('multi-venue searches share three reads, drain on fallback, and never swallow verification', async () => {
+  let active = 0, peak = 0, fallback = 0
+  const calls = []
+  let mode = 'partial'
+  const timings = []
+  const venues = new lib.VenueAccess({
+    onVenueStep: (...args) => timings.push(args),
+    async json(site, path, signal, opts) {
+      if (path.endsWith('/scene/list'))
+        return ok(['甲', '乙', '丙', '丁'].map((name, i) => ({ sceneName: name + '馆羽毛球', uuid: 's' + i })))
+      calls.push(path)
+      peak = Math.max(peak, ++active)
+      await new Promise((resolve) => setTimeout(resolve, path.includes('devKind') ? 1 : 15))
+      active--
+      if (mode !== 'partial' && path.includes('devKind')) return { errorCode: '1130002' }
+      if (mode === 'verify' && path.includes('chooseByType')) throw new lib.ServiceVerification('需要验证')
+      if (path.includes('/scene/detail')) return ok({ sceneUseType: 2 })
+      if (path.endsWith('/current/page')) {
+        if (opts.body.sceneUuid === 's1') throw Error('private')
+        return ok({ total: 1, records: [state(opts.body.sceneUuid, date)] })
+      }
+      if (path.includes('lottery/scene')) return ok(false)
+      return ok([])
+    },
+    async readSports() {
+      assert.equal(active, 0)
+      fallback++
+      return { available: [], webOnly: true }
+    },
+  })
+  const result = await venues.read(search(), signal())
+  assert.equal(peak, 3)
+  assert.deepEqual([...new Set(result.available.map((s) => s.sceneUuid))], ['s0', 's2', 's3'])
+  assert.deepEqual(result.errors, ['乙馆羽毛球'])
+  assert.ok(timings.some(([stage, outcome]) => stage === '体育接口' && outcome === '失败'))
+  assert.doesNotMatch(JSON.stringify(timings), /private|羽毛球|s1/)
+  mode = 'web'
+  calls.length = 0
+  await venues.read(search(), signal())
+  assert.equal(calls.length, 3)
+  assert.equal(fallback, 1)
+  mode = 'verify'
+  await assert.rejects(venues.read(search(), signal()), /需要验证/)
+  assert.equal(fallback, 1)
+  assert.equal(active, 0)
+})
+
+test('complete dated court reads do not block on cosmetic loading or reuse stale availability', async (t) => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  t.after(() => browser.close())
+  const ctx = await browser.newContext({ offline: true, serviceWorkers: 'block' })
+  const page = await ctx.newPage()
+  let reads = 0
+  await ctx.route('**/*', (route) => {
+    if (route.request().isNavigationRequest()) return route.fulfill({
+      contentType: 'text/html;charset=utf-8',
+      body: html([date], true),
+    })
+    const url = new URL(route.request().url())
+    assert.ok(url.pathname.endsWith('/current/page'))
+    reads++
+    return route.fulfill({ json: ok({ total: 1, records: [state('one', date, reads === 1)] }) })
+  })
+  await page.goto(lib.sites.sport)
+  const read = () => lib.sportsPage(page, search('甲馆羽毛球'), AbortSignal.timeout(5000))
+  assert.ok((await read()).available.some((item) => !item.blocked))
+  assert.ok(await page.locator('.main-filter-left-li-tabs-loading').isVisible())
+  assert.ok((await read()).available.every((item) => item.blocked))
+  assert.equal(reads, 2)
+})
+
 test('ordinary, swimming and lottery API paths filter dates, deduplicate and report partial failures', async () => {
   const calls = []
   const r = new lib.Reservations({

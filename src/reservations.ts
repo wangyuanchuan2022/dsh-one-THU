@@ -369,7 +369,8 @@ export function project(request: Query, data: any): Search {
         .filter((name) => label.safeParse(name).success)
         .slice(0, 4)
       message =
-        (missing.length ? missing.join('、') + ' 未能完整加载。' : '部分场馆查询失败。') + '结果可能不完整。'
+        (missing.length ? missing.join('、') + ' 未能完整加载。' : '部分场馆查询失败。') +
+        '结果可能不完整，请按具体场馆重查。'
     } else if (!options.length && !data.partial && !contradictory)
       message =
         request.court || request.start
@@ -500,7 +501,7 @@ export function project(request: Query, data: any): Search {
       }
     }
   }
-  if (data.partial)
+  if (data.partial && !(request.area === 'sport' && data.errors?.length))
     message =
       (message ?? '') +
       (request.action === 'search'

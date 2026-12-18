@@ -117,9 +117,12 @@ export function register(ctx: Host, board: Board, campus = new Campus(schoolRead
     rows.unshift({ method, ms: Math.round(performance.now() - start), outcome, time: beijingIso().slice(11) })
     if (rows.length > 24) rows.pop()
   }
-  if (board.courses?.portal)
+  if (board.courses?.portal) {
     board.courses.portal.onLoginStep = (stage, outcome, start) =>
       record(history, '校园登录 · ' + stage, outcome, start)
+    board.courses.portal.onVenueStep = (stage, outcome, start) =>
+      record(history, stage, outcome, start)
+  }
   async function timed<T>(params: unknown, study: boolean, run: () => Promise<T>) {
     const method = readLabel(params, study)
     if (method.endsWith('/status')) return run()

@@ -15,7 +15,7 @@ import { dashboard, serviceWindow } from './application-menu.ts'
 import { logicalUrl, serviceRoot } from './webvpn.ts'
 import type { Service } from './directory.ts'
 import type { SportService } from './shared.ts'
-import { sportsPage, openSport, openSportService, type CourtTarget } from './sports-page.ts'
+import { sportsPage, openSport, openSportService, type CourtTarget, type VenueTiming } from './sports-page.ts'
 import type { Query } from './input.ts'
 import { check, LoginRequired, Notice, type Settings } from './input.ts'
 
@@ -84,6 +84,14 @@ type Options = {
   client?: boolean
 }
 const needsSignIn = Symbol('sign-in required')
+// These sports endpoints use POST for reads. No submission or unknown POST
+// may use the early client path, and no POST is eligible for a replay.
+const sportsReads = new Set([
+  '/venue/site/api/reserve/reserveRecord',
+  '/venue/site/api/reserve/current/page',
+  '/venue/site/api/reserve/cross/detail',
+  '/venue/site/api/lottery/plans',
+])
 const reminder = '请先点击「校园登录」，在学校统一认证窗口完成验证。'
 const roomAccess = prompts.room!
 const rejected = '学校尚未授权该服务，请在同一校园窗口核对访问权限。'
@@ -234,6 +242,7 @@ export class Portal {
   private users = 0
   private switching = false
   onReset?: () => void
+  onVenueStep?: VenueTiming
   // Fixed labels only. The owner panel keeps these in memory with the normal read timings.
   onLoginStep?: (
     stage: '启动' | '预热' | '恢复' | '表单' | '凭据' | '提交' | '核验',
@@ -1024,11 +1033,16 @@ export class Portal {
   async readSports(request: Query, signal: AbortSignal, remember = true) {
     const page = await this.tab('sport', signal)
     if (remember) this.sportsWebTab = page
+    const started = performance.now()
+    const records = request.action === 'mine' || request.action === 'lotteries'
     for (let attempt = 0; ; attempt++) {
       try {
-        return await sportsPage(page, request, signal)
+        const result = await sportsPage(page, request, signal, this.onVenueStep)
+        if (records) this.onVenueStep?.('体育网页记录', result.partial ? '部分失败' : '已返回', started)
+        return result
       } catch (e) {
         signal.throwIfAborted()
+        if (records) this.onVenueStep?.('体育网页记录', '失败', started)
         if (e instanceof Notice) throw e
         check(!page.isClosed(), '体育页面已关闭，请重新查询。')
         if (
@@ -1169,7 +1183,10 @@ export class Portal {
     decode: (raw: string) => T | typeof needsSignIn,
   ): Promise<T> {
     check(path.startsWith('/') && !path.startsWith('//') && !path.includes('\\'), '无效的校园地址。')
+    const started = performance.now()
     const page = await this.tab(site, signal, opts.body || opts.form ? 'open' : 'read')
+    if ((site === 'sport' || site === 'space') && performance.now() - started >= 250)
+      this.onVenueStep?.(site === 'sport' ? '体育页面准备' : '研讨间页面准备', '已就绪', started)
     const current = logicalUrl(new URL(page.url()))
     const origin = current.origin
     check(matches(site, current) && new URL(path, origin).origin === origin, '无效的校园地址。')
@@ -1182,7 +1199,7 @@ export class Portal {
       signal.throwIfAborted()
       const request = async () =>
         page.evaluate(
-          async ({ path, origin, root, opts, timeout, manualRedirect }) => {
+          async ({ path, origin, root, opts, timeout, manualRedirect, sportsRead }) => {
             if (!(location.origin + location.pathname + '/').startsWith(root)) throw Error('origin changed')
             const target = new URL(path, origin)
             const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' }
@@ -1214,11 +1231,11 @@ export class Portal {
                 const app = (document.querySelector('#app') as any)?.__vue__
                 return app?.$http ?? app?.$axios
               }
-              // Authenticated GETs can use the school's own client while unrelated assets load.
-              // A submission still waits for page initialization and never retries.
+              // Only known reads can use the school client while unrelated assets load.
+              const early = method === 'GET' || sportsRead
               const ready = () =>
                 document.readyState === 'complete' ||
-                (method === 'GET' && typeof requestClient()?.request === 'function')
+                (early && typeof requestClient()?.request === 'function')
               if (!ready()) {
                 await new Promise<void>((resolve) => {
                   const finish = () => {
@@ -1229,7 +1246,7 @@ export class Portal {
                   }
                   const deadline = setTimeout(finish, 2500)
                   const poll =
-                    method === 'GET'
+                    early
                       ? setInterval(() => {
                           if (ready()) finish()
                         }, 75)
@@ -1330,6 +1347,7 @@ export class Portal {
           {
             origin,
             root: serviceRoot(new URL(page.url()), origin),
+            sportsRead: site === 'sport' && !!opts.body && !opts.form && sportsReads.has(path),
             path,
             opts,
             timeout,

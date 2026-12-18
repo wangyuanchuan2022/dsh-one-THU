@@ -47,6 +47,42 @@ function tool(portal) {
 }
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
+  // The school's client is available before unrelated images finish loading.
+  for (let i = 0; i < 3; i++) {
+    const ctx = await browser.newContext({ offline: true, serviceWorkers: 'block' })
+    const image = Promise.withResolvers()
+    await ctx.route('**/*', async (route) => {
+      if (route.request().resourceType() === 'image') {
+        await image.promise
+        return route.abort().catch(() => {})
+      }
+      return route.fulfill({
+        contentType: 'text/html;charset=utf-8',
+        body: `<a href="/logout">退出</a><div id="app"></div><img src="/slow.png">
+          <script>document.querySelector('#app').__vue__ = { $http: { request({url,method}) {
+            if(method!=='POST'||!url.endsWith('/reserve/reserveRecord')) throw Error('unexpected request')
+            return {code:0,data:{records:[]}}
+          } } }</script>`,
+      })
+    })
+    const portal = new lib.Portal({ browser: 'chrome', queryTimeoutMs: 10000 })
+    portal.browser = browser
+    portal.context = ctx
+    const home = await ctx.newPage()
+    await home.goto(lib.sites.home, { waitUntil: 'domcontentloaded' })
+    portal.tabs.set('home', Promise.resolve(home))
+    const start = performance.now()
+    try {
+      const result = await new lib.Reservations(portal).query(
+        { area: 'sport', action: 'mine' }, AbortSignal.timeout(8000),
+      )
+      assert.equal(result.options.length, 0)
+      ;(timings.ordersSlowImage ??= []).push(Math.round(performance.now() - start))
+    } finally {
+      image.resolve()
+      await ctx.close()
+    }
+  }
   for (let i = 0; i < 3; i++) {
     const ctx = await browser.newContext({ offline: true, serviceWorkers: 'block' })
     const audit = await pingpong(ctx, day, true, [day, later])
@@ -105,6 +141,28 @@ for (let i = 0; i < 5; i++) {
   await run('exact', { ...query, court: '乒16', start: '19:00' }, 1)
 }
 console.log('API requests per broad + exact pair', calls / 5)
+for (let i = 0; i < 5; i++) {
+  const access = new lib.Reservations({
+    async json(site, path, signal, opts) {
+      await delay(50)
+      let data = []
+      if (path.endsWith('/scene/list'))
+        data = ['甲','乙','丙','丁'].map((n, i) => ({ sceneName: n + '馆羽毛球', uuid: 's' + i }))
+      if (path.includes('/scene/detail')) data = { sceneUseType: 2 }
+      if (path.includes('/lottery/scene')) data = false
+      if (path.endsWith('/current/page')) {
+        data = { total: 1, records: [{ sceneUuid: opts.body.sceneUuid, siteName: '1号场',
+          sessionVo: [{ beginDate: day, beginTime: '19:00', endTime: '20:00', reserveStatus: { reserveStatus: 'Y' } }],
+        }] }
+      }
+      return { code: 0, data }
+    },
+  })
+  const start = performance.now()
+  const result = await access.query({ ...query, keyword: '羽毛球' }, AbortSignal.timeout(5000))
+  assert.deepEqual(result.options.map((o) => o.row.title), ['丙馆羽毛球', '丁馆羽毛球', '甲馆羽毛球', '乙馆羽毛球'])
+  ;(timings.fourVenues ??= []).push(Math.round(performance.now() - start))
+}
 if (lib.query.shape.summaryOnly) await run('summaryOnly', { ...query, summaryOnly: true }, 80)
 console.log(JSON.stringify(timings))
 await writeFile('.smoke/venue-samples.json', JSON.stringify(texts))

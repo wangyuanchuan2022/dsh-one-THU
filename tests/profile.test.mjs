@@ -484,12 +484,17 @@ test('restored venue reads use the ready site client even while an image is pend
       assert.deepEqual(data, { viaClient: true, loaded: false })
     }
     const sport = await portal.tabs.get('sport')
+    const orders = await portal.json('sport', '/venue/site/api/reserve/reserveRecord', s, {
+      client: true, body: { pageNum: 1, pageSize: 50 },
+    })
+    assert.deepEqual(orders, { viaClient: true, loaded: false })
+    assert.deepEqual(await sport.evaluate(() => window.calls), ['GET', 'GET', 'POST'])
     const submission = portal.json('sport', '/test', s, { client: true, body: { test: true } })
     await sport.waitForTimeout(100)
-    assert.deepEqual(await sport.evaluate(() => window.calls), ['GET', 'GET'])
+    assert.deepEqual(await sport.evaluate(() => window.calls), ['GET', 'GET', 'POST'])
     image.resolve()
     assert.deepEqual(await submission, { viaClient: true, loaded: true })
-    assert.deepEqual(await sport.evaluate(() => window.calls), ['GET', 'GET', 'POST'])
+    assert.deepEqual(await sport.evaluate(() => window.calls), ['GET', 'GET', 'POST', 'POST'])
     assert.deepEqual(starts, [false, true])
   } finally {
     image.resolve()
