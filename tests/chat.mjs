@@ -91,7 +91,7 @@ Portal.prototype.json=async function(site,path,signal,options={}){
   if(site==='home' && options.csrf && path.includes('/xnzx/template/more?'))
     return {object:{dataList:[{bt:'校园讲座',xxid:'test1'},{bt:'校园讲座',xxid:'test2',dwmc_show:'计算机系'}]}}
   if(site==='home' && options.csrf && path.endsWith('detail?xxid=test2&preview='))
-    return {object:{xxDto:{bt:'校园讲座',nr:'<p>仅限本科生，周四晚七点在六教。</p>'}}}
+    return {object:{xxDto:{xxid:'test2',bt:'校园讲座',nr:null,nr_show:'<p>仅限本科生，周四晚七点在六教。</p>'}}}
   if(site==='sport'&&path.endsWith('/reserveRecord'))
     return {code:0,data:{records:[{resvUuid:'sample',sceneName:'测试羽毛球场',resvTime:'明天 08:00'}]}}
   if(site!=='room'||options.body||!path.startsWith('/v2/api/activity/room-tickets?state=draft'))throw Error('Unexpected operation')

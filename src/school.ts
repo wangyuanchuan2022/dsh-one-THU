@@ -78,7 +78,8 @@ function noticeBody(value: unknown) {
   } catch {
     return unavailable
   }
-  return readableBody(html, '网络学堂')
+  const content = readableBody(html, '网络学堂')
+  return content.body || content.bodyIssue ? content : unavailable
 }
 
 function readableBody(html: string, source: '网络学堂' | '信息门户') {
@@ -95,8 +96,7 @@ function readableBody(html: string, source: '网络学堂' | '信息门户') {
     .trim()
   const issues = []
   if (images) issues.push('含图片，请在' + source + '查看原图。')
-  if (!plain) return { bodyIssue: issues.join('') || '未取得可读正文，请在' + source + '核对原文。' }
-  if (plain.length <= 32000) return { body: plain, bodyIssue: issues.join('') || undefined }
+  if (plain.length <= 32000) return { body: plain || undefined, bodyIssue: issues.join('') || undefined }
   const chars = Array.from(plain)
   if (chars.length > 32000) issues.push('正文超过 32000 字，余下内容请在' + source + '查看。')
   return { body: chars.slice(0, 32000).join(''), bodyIssue: issues.join('') || undefined }
@@ -112,18 +112,54 @@ function newsHtml(value: unknown) {
   return html
 }
 const newsTitle = (value: unknown) => name(newsHtml(value)).replace(/\s+/g, ' ')
+const articleTitle = (row: Record<string, unknown>) =>
+  newsTitle(row.bt) || newsTitle(row.bt_show) || newsTitle(row.bt_en)
+
+function newsContent(dto: Record<string, unknown>) {
+  const issues = new Set<string>()
+  let body: string | undefined
+  let linkOnly = false
+  // Only inspect the three body fields. A null value, hidden markup or an
+  // image-only version must not mask a readable version of the same article.
+  for (const value of [dto.nr, dto.nr_show, dto.nr_en]) {
+    if (typeof value !== 'string') continue
+    if (value.length > 1024 * 1024) {
+      issues.add('资讯正文过大，请在信息门户查看。')
+      continue
+    }
+    if (!value.trim()) continue
+    const parsed = readableBody(newsHtml(value), '信息门户')
+    if (parsed.bodyIssue) issues.add(parsed.bodyIssue)
+    if (!parsed.body || /^(?:null|undefined|\[object Object\])$/i.test(parsed.body)) continue
+    if (/^https?:\/\/\S+$/i.test(parsed.body)) {
+      linkOnly = true
+      continue
+    }
+    body = parsed.body
+    break
+  }
+  const files = Array.isArray(dto.fjs_template) ? dto.fjs_template : []
+  const attachments = files.slice(0, 20).map((file) => newsTitle(file?.wjmc).slice(0, 160)).filter(Boolean)
+  if (!body) {
+    const redirect = typeof dto.zxurl === 'string' && /^(?:https?:\/\/|\/)/i.test(dto.zxurl.trim())
+    if (linkOnly || redirect || (Array.isArray(dto.ljs_template) && dto.ljs_template.length))
+      issues.add('资讯含跳转链接，门户未提供可读正文，请在信息门户打开原文。')
+    else if (!issues.size && !files.length) issues.add('未取得可读正文，请在信息门户核对原文。')
+  }
+  if (files.length) issues.add('含附件，仅列出前 20 个可识别名称，未读附件内容。')
+  return {
+    body,
+    attachments: attachments.length ? attachments : undefined,
+    bodyIssue: [...issues].join('') || undefined,
+  }
+}
+
 async function newsDetail(portal: Portal, id: unknown, title: unknown, signal: AbortSignal) {
   const response = await portal.json('home', newsRoot + 'detail?xxid=' + part(id) + '&preview=', signal, { csrf: true })
   const dto = response?.object?.xxDto
-  check(dto && (dto.xxid == null || String(dto.xxid) === id) && title && newsTitle(dto.bt) === title,
+  check(dto && (dto.xxid == null || String(dto.xxid) === id) && title && articleTitle(dto) === title,
     '资讯详情未匹配，请刷新清华新闻列表后重查，外链资讯请在信息门户核对。')
-  const content = typeof dto.nr === 'string' && dto.nr.length > 1024 * 1024
-    ? { bodyIssue: '资讯正文过大，请在信息门户查看。' }
-    : readableBody(newsHtml(dto.nr), '信息门户')
-  if (!Array.isArray(dto.fjs_template) || !dto.fjs_template.length) return content
-  const attachments = dto.fjs_template.slice(0, 20)
-    .map((file: any) => newsTitle(file?.wjmc).slice(0, 160)).filter(Boolean)
-  return { ...content, attachments, bodyIssue: (content.bodyIssue ?? '') + '含附件，仅列出前 20 个可识别名称，未读附件内容。' }
+  return newsContent(dto)
 }
 
 async function learning(portal: Portal, operation: string, id: unknown, signal: AbortSignal) {
@@ -432,7 +468,7 @@ export function schoolReader(portal: Portal): Read {
         )
         return recordsSchema.parse(result.object?.dataList).map((r) => ({
           id: schoolId.safeParse(String(r.xxid ?? '')).data,
-          name: newsTitle(r.bt),
+          name: articleTitle(r),
           source: r.dwmc_show,
           date: r.time,
           topped: String(r.yxzd).startsWith('1-'),

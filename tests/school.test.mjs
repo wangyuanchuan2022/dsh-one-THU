@@ -150,6 +150,49 @@ test('news uses only listed IDs, reads one selected body, preserves coverage and
   await assert.rejects(ask({ newsId }), /失效/)
   assert.equal(calls.length, before)
 })
+test('null portal news body falls back to visible text without reading redirects or leaking diagnostics', async () => {
+  const dto = { xxid: 'n1', bt: '校园活动', nr: null, nr_show: '&lt;p&gt;周四在六教&lt;/p&gt;', nr_en: 'Thursday' }
+  const campus = campusWith({
+    async json(site, path) {
+      assert.equal(site, 'home')
+      if (path.includes('/more?')) return { object: { dataList: [{ xxid: 'n1', bt: dto.bt }] } }
+      assert.equal(path, '/b/info/xxfb_fg/xnzx/template/detail?xxid=n1&preview=')
+      return { object: { xxDto: dto } }
+    },
+  })
+  const { newsId } = (await campus.query({ topic: 'news' }, signal)).entries[0]
+  const read = async () => {
+    const result = await campus.query({ topic: 'news', newsId }, signal)
+    assert.doesNotMatch(JSON.stringify(result), /secret|\[object Object\]|诊断|nrType|nr_show|https?:/)
+    return result.entries[0]
+  }
+  assert.equal((await read()).body, '周四在六教')
+  dto.nr = '<p>首选原文</p>'
+  assert.equal((await read()).body, '首选原文')
+  dto.nr = '<p>&nbsp;</p>'
+  dto.nr_show = '<script>secret</script><div hidden>secret</div>'
+  assert.equal((await read()).body, 'Thursday')
+  dto.nr = { text: 'secret' }
+  dto.nr_show = 'null'
+  dto.nr_en = null
+  dto.zxurl = 'https://example.org/secret'
+  assert.equal((await read()).body, undefined)
+  assert.match((await read()).bodyIssue, /链接/)
+  dto.zxurl = ''
+  dto.nr_show = '<img src="secret">'
+  assert.match((await read()).bodyIssue, /图片/)
+  dto.nr_show = null
+  dto.ljs_template = [{ target: 'secret' }]
+  assert.match((await read()).bodyIssue, /链接/)
+  dto.ljs_template = []
+  dto.fjs_template = [{ wjmc: '活动.pdf', wjid: 'secret' }]
+  assert.deepEqual((await read()).attachments, ['活动.pdf'])
+  dto.nr = '<img src="secret">'
+  dto.nr_show = '<p>活动正文</p>'
+  const partial = await read()
+  assert.equal(partial.body, '活动正文')
+  assert.match(partial.bodyIssue, /图片.*附件/)
+})
 test('notices decode only course-scoped visible text and chat selects one stable notice across pages', async () => {
   const encode = (html) => Buffer.from(html).toString('base64')
   const long = '甲'.repeat(3999) + '🌟尾段'

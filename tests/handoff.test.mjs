@@ -29,7 +29,7 @@ test('portal welcome, dashboard, school handoff and additional verification are 
           assert.equal(url.searchParams.get('xxid'), 'article-1')
           assert.equal(url.searchParams.get('preview'), '')
           return route.fulfill({ json: { object: { xxDto: {
-            bt: '示例标题', nr: '<p>周三报名</p><a href="/?token=local-test-field">请查阅</a>',
+            bt: '示例标题', nr: null, nr_show: '<p>周三报名</p><a href="/?token=local-test-field">请查阅</a>',
           } } } })
         }
         return route.fulfill({ json: { object: { dataList: [{ bt: '示例标题', xxid: 'article-1' }] } } })
