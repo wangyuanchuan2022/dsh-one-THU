@@ -6,3 +6,6 @@ dist/
 .local/
 *.tsbuildinfo
 references/
+.audit-*
+.audit-tmp/
+docs/TOOL-CALL-AUDIT-*.md
