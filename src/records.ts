@@ -155,7 +155,11 @@ export function validateRecord(q: RecordRequest) {
   )
   checkInput(!q.date || !q.semester, 'date 与 semester 二选一。')
   checkInput(!q.date || spec.date, '此事项不支持 date。只有需要整份结果时才去掉 date，不能据此断言当日情况。')
-  checkInput(!q.semester || spec.semester, 'semester 仅用于学期计划和考试安排。')
+  checkInput(
+    !q.semester || spec.semester,
+    'semester 仅用于学期计划和考试安排。' +
+      (name === '学分进度' ? '学分进度是累计值，不能用作单学期结果。' : ''),
+  )
   return name
 }
 export function pageSheet(
@@ -229,6 +233,7 @@ export function pageSheet(
     name,
     observedAt: new Date(observedAt).toISOString(),
     matches: rows.length,
+    ...(rows.length > size ? { pages: Math.ceil(rows.length / size) } : {}),
     page,
     rows: visible.map((row) => row.map(cut)),
     next: start + size < rows.length ? page + 1 : undefined,

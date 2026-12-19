@@ -51,13 +51,20 @@ export const campusQuery = z.strictObject({
     'buildings',
     'classrooms',
   ]),
-  date: day.optional().describe('北京YYYY-MM-DD。records仅清单date所列事项。classrooms勿与week、weekday混传'),
-  semester: semester.optional().describe('如2026-2027-1，限calendar/学期计划/考试安排，与date互斥'),
+  date: day
+    .optional()
+    .describe(
+      '北京YYYY-MM-DD，仅agenda/calendar/plan/task/classrooms及指定records。学堂courses和homework勿传',
+    ),
+  semester: semester
+    .optional()
+    .describe('如2026-2027-1，限calendar、学期计划、考试安排。courses和学分进度勿传'),
   sync: z.boolean().optional().describe('calendar超出公开范围时选填，联网补查网络学堂学期'),
   courseId: z
     .string()
     .regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,89}$/)
-    .optional(),
+    .optional()
+    .describe('homework/notices/files及作业详情、课程讨论必填。先查courses取值'),
   rain: z.boolean().optional(),
   oj: z.boolean().optional(),
   building: z

@@ -3,6 +3,8 @@ import { interval } from './facts.ts'
 import { type Courses } from './courses.ts'
 import { type Reservations, type Option } from './reservations.ts'
 import {
+  approvalDeadline,
+  expiresAt,
   courseCategories,
   operations,
   overlaps,
@@ -14,7 +16,7 @@ import {
   type SportGrid,
   type SportPeriod,
 } from './shared.ts'
-import { check, checkInput, mutation, query, message, type Change, type Query } from './input.ts'
+import { check, checkAction, checkInput, mutation, query, message, type Change, type Query } from './input.ts'
 
 import { RatingsReader } from './ratings.ts'
 import { ReadQueue } from './read-queue.ts'
@@ -342,7 +344,11 @@ export class Board {
           if (this.refs.size <= 5000) break
         }
       }
-      return { ...result, rows }
+      return {
+        ...result,
+        rows,
+        ...(rows.some((row) => row.actions.length) ? { refExpiresAt: expiresAt(expires) } : {}),
+      }
     })
   }
 
@@ -415,9 +421,10 @@ export class Board {
       )
     const targets = items.map(({ ref, flag, rank }) => {
       const target = this.refs.get(ref)
-      check(
+      checkAction(
         target && target.expires > Date.now() && target.owner === owner,
-        '目标不存在或已过期，请在当前会话重新查询。',
+        'reference',
+        '目标不存在或已过期。请在当前对话按原条件重查，核对同一目标后使用新 ref，勿沿用旧引用。',
       )
       check(target.option.row.actions.includes(operation), '此记录不支持该操作。')
       checkInput(
@@ -516,12 +523,9 @@ export class Board {
       check(this.waiting.size < 50, '待确认操作过多，请稍后再试。')
       const ticket = randomUUID()
       this.assertCurrent(targets)
-      this.waiting.set(ticket, {
-        targets,
-        change,
-        expires: Math.min(Date.now() + 120000, ...targets.map((t) => t.expires)),
-        warnings,
-      })
+      const expires = Math.min(Date.now() + 120000, ...targets.map((t) => t.expires))
+      lines.push(approvalDeadline(expires))
+      this.waiting.set(ticket, { targets, change, expires, warnings })
       return { ticket, preview, lines }
     })
   }
@@ -530,15 +534,25 @@ export class Board {
   }
   private assertCurrent(targets: Target[]) {
     const now = Date.now()
-    check(
+    checkAction(
       targets.every((t) => t.expires > now && this.refs.get(t.option.row.ref) === t),
-      '查询结果已过期，请重新查询。',
+      'reference',
+      '查询结果已过期，请重新查询并核对同一目标。',
     )
   }
   async confirm(owner: Owner, ticket: string, signal: AbortSignal): Promise<Result> {
-    this.purge()
     const plan = this.waiting.get(ticket)
-    check(plan && plan.targets[0].owner === owner, '确认单已使用或过期，请重新预览。')
+    this.purge()
+    checkAction(
+      plan && plan.targets[0].owner === owner,
+      'confirmation',
+      '确认单已使用或过期。请先核对官网状态，勿自动重复提交。',
+    )
+    checkAction(
+      this.waiting.has(ticket),
+      'confirmation',
+      '确认单已过期，本次未执行。请重新核对目标并由本人再次确认。',
+    )
     this.waiting.delete(ticket)
     const { targets, change } = plan,
       { request, option } = targets[0]
@@ -566,7 +580,11 @@ export class Board {
         )
       }
       this.assertCurrent(targets)
-      check(plan.expires > Date.now(), '确认超时，请重新预览。')
+      checkAction(
+        plan.expires > Date.now(),
+        'confirmation',
+        '确认超时，本次未执行。请重新核对目标并由本人再次确认。',
+      )
       operationSignal.throwIfAborted()
       this.purge(request.area)
       const completed: string[] = [],

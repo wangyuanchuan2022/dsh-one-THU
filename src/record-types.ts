@@ -122,6 +122,7 @@ export type RecordPage = Sheet & {
   events?: ReturnType<typeof import('./facts.ts').eventFacts>[]
   name: RecordName
   page: number
+  pages?: number
   next?: number
   matches: number
   observedAt: string

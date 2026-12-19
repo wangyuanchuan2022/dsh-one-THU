@@ -164,6 +164,7 @@ export type SportPeriod = {
   scheduleConflict?: boolean
 }
 export type Result = Coverage & {
+  refExpiresAt?: string
   summary?: { venue: string; mode?: string; courtCount: number; times: SportPeriod[] }[]
   date?: string
   serviceState?: '查询已授权' | '待本人验证' | '未开放'
@@ -191,6 +192,14 @@ export type Result = Coverage & {
 }
 export function beijingIso(timestamp = Date.now()) {
   return new Date(timestamp + 8 * 3600000).toISOString().slice(0, 19)
+}
+
+export function expiresAt(timestamp: number) {
+  return beijingIso(timestamp) + '+08:00'
+}
+
+export function approvalDeadline(timestamp: number) {
+  return '确认截止（北京时间）' + beijingIso(timestamp).replace('T', ' ') + '，超时请重新核对并确认。'
 }
 
 export function formatClock(minutes: number) {

@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Board } from './board.ts'
 import { discover, suggestedRecords } from './capabilities.ts'
-import { check, type Change, query } from './input.ts'
+import { check, checkAction, type Change, query } from './input.ts'
+import { approvalDeadline, expiresAt } from './shared.ts'
 import {
   findServices,
   groupServices,
@@ -96,6 +97,7 @@ export class Directory {
       ...(grant
         ? {
             ref: grant.ref,
+            refExpiresAt: expiresAt(grant.expires),
             actions: ['guide'],
             target: entries.length > 1 ? grant.service.name : undefined,
             native: nativePath(grant.service),
@@ -133,12 +135,13 @@ export class Directory {
     guide.parse(change)
     const { service, expires, session } = grant
     const valid = () =>
-      check(
+      checkAction(
         !session.aborted && expires > Date.now() && this.latest.get(owner) === grant,
+        'reference',
         '入口已过期，请重新查找。',
       )
     valid()
-    check(!grant.claimed, '入口正在确认或已经过期，请重新查找。')
+    checkAction(!grant.claimed, 'reference', '入口正在确认或已经过期，请重新查找。')
     grant.claimed = true
     const address = schoolAddress(service)
     return {
@@ -151,6 +154,7 @@ export class Directory {
         service.name,
         address ? new URL(address).hostname : 'INFO 应用导航',
         '只打开网页，不提交业务',
+        approvalDeadline(expires),
       ].join(' ｜ '),
       run: (signal: AbortSignal) => {
         valid()

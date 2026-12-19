@@ -20,7 +20,9 @@ import {
 export const campusTool = campusQuery.extend({
   topic: z
     .enum([...campusQuery.shape.topic.options, 'plan', 'services', 'records', 'task'])
-    .describe('传sources必须选task，单项教务借阅records，课表agenda，校历calendar，学堂courses，资讯news'),
+    .describe(
+      '传sources选task。records单项，agenda课表，calendar校历，courses当前学堂课程无需参数，homework需courseId，news资讯',
+    ),
   filter: z
     .string()
     .trim()
@@ -51,6 +53,13 @@ export const campusTool = campusQuery.extend({
   libraries: z.array(libraryId).min(1).max(6).optional().describe('plan分馆1–6个'),
   sport: query.shape.keyword.describe('plan必填，如北体乒乓球'),
   ...taskFields,
+})
+// The DSH parameter root must remain an object. Narrow per-topic inputs here
+// before reaching a browser, even when the host only validates the flat schema.
+const coursesInput = campusTool.pick({ page: true }).extend({ topic: z.literal('courses') })
+const courseListInput = campusTool.pick({ page: true }).extend({
+  topic: z.enum(['homework', 'files']),
+  courseId: campusQuery.shape.courseId.unwrap(),
 })
 const noticeInput = campusTool
   .pick({ courseId: true, noticeId: true, page: true })
@@ -104,6 +113,7 @@ export function readExample(input: unknown, study: boolean) {
       case 'plan':
         return { topic, date: beijing(1), libraries: ['北馆', '西馆'], sport: '北体乒乓球' }
       case 'records':
+        if (value?.keyword === '学分进度' && value.semester) return { topic, keyword: '学分进度' }
         if (value?.keyword === '作业') return { topic: 'agenda', date: beijing() }
         if (value?.keyword === '考试安排') return { topic, keyword: '考试安排', date: beijing() }
         if (value?.keyword === '馆藏检索') return { topic, keyword: '馆藏检索', filter: '线性代数' }
@@ -145,7 +155,10 @@ export function readExample(input: unknown, study: boolean) {
   if (action === 'mine') return { area, action }
   if (area === 'course') return { area, action: 'search', semester: semester(), keyword: '微积分' }
   const search = { area, action: 'search', date: beijing(1) }
-  if (area === 'sport') return { ...search, keyword: '乒乓球' }
+  if (area === 'sport') {
+    if (value?.summaryOnly && !value.keyword) return { area, action: 'catalog' }
+    return { ...search, keyword: '乒乓球' }
+  }
   if (area === 'seat') return { ...search, library: '北馆' }
   if (area === 'space') return { ...search, people: 2, start: '14:00', end: '17:00', durationMinutes: 60 }
   return search
@@ -193,7 +206,9 @@ export function searchInput(input: unknown) {
       '。' +
       (q.action === 'ratings' && q.section
         ? '指定教学班请先查课，沿用 semester、课名 keyword、courseCode 和 section。'
-        : ''),
+        : q.area === 'sport' && q.action === 'search' && !q.keyword
+          ? '体育汇总也需 keyword 填用户指定的运动。项目不明先查 catalog 或询问。'
+          : ''),
   )
   return q
 }
@@ -213,6 +228,19 @@ export function studyInput(input: unknown) {
     !input || typeof input !== 'object' || !Object.hasOwn(input, 'sources'),
     'sources 只用于 topic=task。只问入口请用 services，不读取业务。',
   )
+  if (topic === 'courses')
+    return parse(
+      coursesInput,
+      input,
+      'courses 仅列当前学堂课程，只可加 page，不传 date 或 semester。按学期查已选课用 one_thu_search 的 course/mine。',
+    )
+  if (topic === 'homework' || topic === 'files')
+    return parse(
+      courseListInput,
+      input,
+      '先查 courses 取 courseId。单课列表仅可加 page，不传 date 或 semester。' +
+        (topic === 'homework' ? '按日查学堂待交用 task，sources 选学堂待交，沿用请求日，days=1。' : ''),
+    )
   if (topic === 'notices') return parse(noticeInput, input, '先用 courses 取 courseId，再用 notices 查列表。')
   if (topic === 'news') return parse(newsInput, input, 'news 仅用 page 翻页，读单篇加列表返回的 newsId。')
   if (topic === 'plan')
@@ -246,8 +274,6 @@ export function studyInput(input: unknown) {
     return data
   }
   const q = parse(campusQuery, input)
-  if (q.topic === 'homework' || q.topic === 'files')
-    checkInput(q.courseId, '缺少 courseId，请先查询 courses 并沿用其 courseId。')
   if (q.topic === 'classrooms')
     checkInput(q.building, '缺少 building，请先查 buildings，取其 building 和 week 后查 classrooms。')
   checkInput(

@@ -111,6 +111,8 @@ test('academic pages reuse projected rows in one agent only, respecting refresh,
   })
   const input = { topic: 'records', keyword: '考试安排', date: '2027-01-09' }
   const [first, second] = await Promise.all([ask(input), ask({ ...input, page: 2 })])
+  assert.equal(first.pages, 3)
+  assert.equal(second.pages, 3)
   assert.equal(first.nextPage, 2)
   assert.equal(second.cached, true)
   assert.equal(second.observedAt, first.observedAt)
@@ -201,4 +203,160 @@ test('similar homework titles keep independent deadlines, IDs and completion on 
     report.results.学堂待交.map((e) => e.id),
     [entries[1].id],
   )
+})
+
+test('audited combinations fail before I/O with a scoped correction', async () => {
+  const { ask, tools } = fixture()
+  const properties = tools.one_thu_campus.parameters.properties
+  assert.match(properties.courseId.description, /homework.*必填/)
+  assert.match(properties.semester.description, /学分进度勿传/)
+  const date = '2027-01-09'
+  const semester = '2026-2027-1'
+  for (const [input, hint, example] of [
+    [{ topic: 'courses', date }, /courses.*date.*semester/, { topic: 'courses' }],
+    [{ topic: 'courses', semester }, /courses.*semester.*course\/mine/, { topic: 'courses' }],
+    [
+      { topic: 'records', keyword: '学分进度', semester },
+      /累计值/,
+      { topic: 'records', keyword: '学分进度' },
+    ],
+    [{ topic: 'homework', date }, /courseId.*学堂待交/, { topic: 'courses' }],
+    [{ topic: 'homework', courseId: 'SECRET', semester }, /courseId.*semester/, { topic: 'courses' }],
+    [
+      { area: 'sport', action: 'search', date, summaryOnly: true },
+      /keyword.*catalog/,
+      { area: 'sport', action: 'catalog' },
+    ],
+  ]) {
+    await assert.rejects(ask(input), (e) => {
+      const failure = JSON.parse(e.message)
+      assert.equal(failure.kind, 'input')
+      assert.match(failure.message, hint)
+      assert.deepEqual(failure.example, example)
+      assert.doesNotMatch(e.message, /SECRET/)
+      return true
+    })
+  }
+})
+
+test('a stale sport reference and a late approval never open the court, a fresh approved action opens once', async (t) => {
+  const initial = Date.parse('2026-12-19T16:10:51+08:00')
+  t.mock.timers.enable({ apis: ['Date'], now: initial })
+  let wait = 0
+  const reasons = []
+  const { ask, tools, board } = fixture({
+    query: async () => ({
+      options: [
+        {
+          id: 'demo',
+          row: {
+            title: '示例场馆',
+            court: '乒16',
+            start: '17:00',
+            end: '19:00',
+            detail: '示例时段',
+            info: '',
+            actions: ['sport'],
+          },
+        },
+      ],
+    }),
+    request: async ({ reason }) => {
+      reasons.push(reason)
+      t.mock.timers.tick(wait)
+      return 'allowed-once'
+    },
+  })
+  let opened = 0
+  board.venues.change = async (_q, _option, _change, confirmed) => {
+    if (confirmed) opened++
+    return '仅定位场次'
+  }
+  const owner = {}
+  const input = {
+    area: 'sport',
+    action: 'search',
+    date: '2026-12-20',
+    keyword: '乒乓球',
+    court: '乒16',
+    start: '17:00',
+  }
+  const search = () => ask(input, owner)
+  const use = async (row, agent = owner) =>
+    JSON.parse(
+      await tools.one_thu_action.execute(
+        { operation: 'sport', items: [{ ref: row.ref }] },
+        { signal: AbortSignal.timeout(5000), agent, callId: 'test' },
+      ),
+    )
+  const failed = (kind, approved) => (error) => {
+    const result = JSON.parse(error.message)
+    timed(result)
+    assert.equal(result.retrySameInput, false)
+    assert.equal(result.kind, kind)
+    assert.equal(Number.isInteger(result.approvalMs), approved)
+    assert.doesNotMatch(error.message, /[a-f0-9]{8}-/)
+    return true
+  }
+  const first = await search()
+  assert.equal(first.refExpiresAt, '2026-12-19T16:40:51+08:00')
+  await assert.rejects(use(first.rows[0], {}), failed('invalid_reference', false))
+  t.mock.timers.tick(42 * 60000)
+  await assert.rejects(use(first.rows[0]), failed('invalid_reference', false))
+  assert.equal(reasons.length, 0)
+  const second = await search()
+  wait = 8 * 60000
+  await assert.rejects(use(second.rows[0]), failed('invalid_confirmation', true))
+  assert.match(reasons[0], /确认截止.*16:54:51/)
+  assert.equal(opened, 0)
+  assert.equal(board.waiting.size, 0)
+  const third = await search()
+  wait = 11000
+  const openedOnce = await use(third.rows[0])
+  assert.equal(openedOnce.status, 'opened')
+  timed(openedOnce)
+  assert.ok(openedOnce.approvalMs >= 0 && openedOnce.approvalMs <= openedOnce.latencyMs)
+  assert.equal(opened, 1)
+  await assert.rejects(use(third.rows[0]), failed('invalid_reference', false))
+  assert.equal(reasons.length, 2)
+  assert.equal(opened, 1)
+})
+test('approval deadline cannot outlive the original reference, status and denial carry timings', async (t) => {
+  const now = Date.parse('2026-12-19T23:45:00+08:00')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { ask, tools } = fixture({
+    portal: { status: async () => ({ connected: false }) },
+  })
+  const owner = {}
+  timed(await ask({ area: 'course', action: 'status' }, owner))
+  const entry = await ask({ topic: 'services', keyword: '考场' }, owner)
+  assert.equal(Date.parse(entry.refExpiresAt), now + 300000)
+  const action = tools.one_thu_action
+  const exec = { agent: owner, signal: AbortSignal.timeout(3000), callId: 'test' }
+  await assert.rejects(action.execute({ operation: 'sport', items: [] }, exec), (e) => {
+    timed(JSON.parse(e.message))
+    return true
+  })
+  const {
+    ask: query,
+    tools: actions,
+    board,
+  } = fixture({
+    query: async () => ({
+      options: [{ id: 'demo', row: { title: '自习区', detail: '', info: '', actions: ['open'] } }],
+    }),
+    request: async ({ reason }) => {
+      assert.match(reason, /确认截止.*2026-12-20 00:15:00/)
+      return 'denied'
+    },
+  })
+  board.venues.change = async () => '预览'
+  const detail = await query({ area: 'seat', action: 'search', library: '北馆', date: '2026-12-20' }, owner)
+  t.mock.timers.tick(29 * 60000)
+  const receipt = JSON.parse(
+    await actions.one_thu_action.execute({ operation: 'open', items: [{ ref: detail.rows[0].ref }] }, exec),
+  )
+  assert.equal(receipt.status, 'denied')
+  assert.ok(Number.isInteger(receipt.approvalMs))
+  timed(receipt)
 })

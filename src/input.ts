@@ -3,6 +3,17 @@ import { activities, titles, courseCategories, operations, libraries } from './s
 
 export class Notice extends Error {}
 export class InputError extends Notice {}
+export class InvalidAction extends Notice {
+  constructor(
+    readonly stage: 'reference' | 'confirmation',
+    message: string,
+  ) {
+    super(message)
+  }
+}
+export function checkAction(test: unknown, stage: InvalidAction['stage'], reason: string): asserts test {
+  if (!test) throw new InvalidAction(stage, reason)
+}
 export class UnverifiedList extends Notice {}
 export function checkInput(test: unknown, msg: string): asserts test {
   if (!test) throw new InputError(msg)
@@ -127,14 +138,14 @@ export const query = z.strictObject({
     .regex(/^[0-9a-zA-Z]{1,24}$/)
     .optional(),
   by: searchField.optional().describe('课名/教师/课号'),
-  keyword: field.optional(),
+  keyword: field.optional().describe('sport/search 必填运动项目，含汇总。course/search 和 ratings 必填'),
   court: field.optional().describe('官网场号如乒16'),
   start: clockSchema.optional().describe('HH:mm'),
   end: clockSchema.optional(),
   people: z.int().min(1).max(1000).optional().describe('总人数含本人'),
   durationMinutes: z.int().min(1).max(1440).optional(),
   limit: z.int().min(1).max(25).optional().describe('研讨间数1–25'),
-  summaryOnly: z.boolean().optional().describe('无ref，勿分页'),
+  summaryOnly: z.boolean().optional().describe('仅sport/search，仍需date和keyword。无ref，勿分页'),
   page: z.int().min(1).max(200).optional().describe('列表页码1–200，按nextPage续查'),
   date: day.optional().describe('北京YYYY-MM-DD'),
   library: libraryId.optional().describe('仅今明两天，单馆'),
@@ -146,7 +157,7 @@ export const mutation = z.strictObject({
   items: z
     .array(
       z.strictObject({
-        ref: ref.describe('必须是查询返回的UUID，禁止自填'),
+        ref: ref.describe('用同会话最新查询的UUID。refExpiresAt前有效，失效须重查'),
         flag: courseCategory.optional().describe('依次为必修/限选/任选/体育'),
         rank: z.int().min(1).max(3).optional().describe('志愿1–3'),
       }),

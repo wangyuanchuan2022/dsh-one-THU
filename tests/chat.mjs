@@ -248,10 +248,12 @@ Portal.prototype.json=async function(site,path,signal,options={}){
           input = { topic: 'services', keyword: '考场' }
         } else if (results.length === 5 && result.includes('考试安排')) {
           assert.ok(value.records.includes('考试安排'))
+          assert.ok(Number.isFinite(Date.parse(value.refExpiresAt)))
           const ref = result.match(/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i)?.[0]
           name = 'one_thu_action'
           input = { operation: 'guide', items: [{ ref }] }
         } else {
+          assert.ok(Number.isInteger(value.approvalMs) && value.latencyMs >= value.approvalMs)
           denied =
             value.status === 'denied' && value.completedCount === 0 && result.includes('未获得本人本次批准')
           text = denied ? '已保留在当前对话，未打开校方网页' : '办事导航测试失败'
@@ -441,6 +443,7 @@ Portal.prototype.json=async function(site,path,signal,options={}){
         await input.press('Enter')
         const deny = page.getByRole('button', { name: /拒绝/ }).first()
         await deny.waitFor({ timeout: 60000 })
+        await page.getByText(/确认截止（北京时间）/).first().waitFor()
         await summaries.filter({ hasText: '教务日历 · 2027-01-09' }).first().waitFor()
         await summaries.filter({ hasText: 'one_thu_campus records · 当前身份无权限' }).first().waitFor()
         await page.getByRole('alert').filter({ hasText: '二选一' }).first().waitFor()
@@ -560,6 +563,7 @@ Portal.prototype.json=async function(site,path,signal,options={}){
       await input.press('Enter')
       const deny = page.getByRole('button', { name: /拒绝/ }).first()
       await deny.waitFor({ timeout: 90000 })
+      await page.getByText(/确认截止（北京时间）/).first().waitFor()
       await page
         .getByText(sport ? /取消预约.*体育场馆/ : /删除草稿.*活动室/)
         .first()
