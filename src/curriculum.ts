@@ -1,5 +1,6 @@
 import { load } from 'cheerio/slim'
-import { check, LoginRequired, ServiceClosed, ServiceVerification, message } from './input.ts'
+import { check, isAccessError, message } from './input.ts'
+import { readInOrder } from './read-queue.ts'
 import type { Portal } from './portal.ts'
 import type { Sheet } from './record-types.ts'
 
@@ -164,12 +165,7 @@ export function programCatalog(html: string): string[][] {
 }
 export function checkProgramAccess(error: unknown, signal: AbortSignal) {
   signal.throwIfAborted()
-  if (
-    error instanceof LoginRequired ||
-    error instanceof ServiceVerification ||
-    error instanceof ServiceClosed
-  )
-    throw error
+  if (isAccessError(error)) throw error
 }
 export async function personalProgram(portal: Portal, signal: AbortSignal): Promise<Sheet> {
   const list = await portal.text(
@@ -198,10 +194,7 @@ export async function personalProgram(portal: Portal, signal: AbortSignal): Prom
   const missing: string[] = []
   let skipped = 0
   let firstFailure: unknown
-  let index = 0
-  for (const id of ids) {
-    signal.throwIfAborted()
-    index++
+  const plans = await readInOrder([...ids], signal, async (id) => {
     try {
       const data = await portal.text(
         'academic',
@@ -209,14 +202,20 @@ export async function personalProgram(portal: Portal, signal: AbortSignal): Prom
         signal,
         { gbk: true },
       )
-      const plan = programRows(data)
-      skipped += plan.skipped
-      for (const row of plan.rows) rows.push([String(index), ...row])
+      return programRows(data)
     } catch (error) {
       checkProgramAccess(error, signal)
-      firstFailure ??= error
-      missing.push('方案' + index)
+      return { error }
     }
+  })
+  for (const [index, plan] of plans.entries()) {
+    if ('error' in plan) {
+      firstFailure ??= plan.error
+      missing.push('方案' + (index + 1))
+      continue
+    }
+    skipped += plan.skipped
+    for (const row of plan.rows) rows.push([String(index + 1), ...row])
   }
   if (!rows.length) throw firstFailure
   return {

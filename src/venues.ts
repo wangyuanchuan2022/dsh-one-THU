@@ -1,3 +1,4 @@
+import { readInOrder } from './read-queue.ts'
 import { SeatReader, type SeatBatch } from './seat-reader.ts'
 import { load } from 'cheerio/slim'
 import { z } from 'zod'
@@ -7,9 +8,8 @@ import {
   venueClockSchema,
   venueTimestamp,
   Notice,
-  ServiceVerification,
+  isAccessError,
   UnverifiedList,
-  LoginRequired,
   type Change,
   type Query,
 } from './input.ts'
@@ -95,7 +95,7 @@ function sportsReader(signal: AbortSignal) {
       checkActive()
       return await read()
     } catch (error) {
-      if (error instanceof LoginRequired || error instanceof ServiceVerification) stop = error
+      if (isAccessError(error)) stop = error
       if (error instanceof WebSportsRequired) stop ??= error
       throw error
     } finally {
@@ -185,29 +185,26 @@ export class VenueAccess {
     const filtered = all.filter(
       (r) => !request.keyword || [r.name, r.location].join(' ').includes(request.keyword),
     )
-    const rooms = []
-    for (const room of filtered.slice(0, 24)) {
+    const rooms = await readInOrder(filtered.slice(0, 24), signal, async (room) => {
       const early = String(room.location).includes('胜因院22号')
-      if (early && date < beijing(3)) continue
+      if (early && date < beijing(3)) return
       const taken = records(await this.room('activity/rooms/' + key(room.id) + '/records', signal))
       const slots = vacancy(date, early ? [['09:00', '21:00']] : [['07:00', '23:00']], taken, early ? 0 : 240)
-      rooms.push({
+      return {
         id: room.id,
         name: room.name,
         capacity: room.capacity,
         location: room.location,
         free: { [date]: slots },
-      })
-    }
-    return { rooms, partial: filtered.length > 24 }
+      }
+    })
+    return { rooms: rooms.filter((room) => room !== undefined), partial: filtered.length > 24 }
   }
   private async spaces(request: Query, signal: AbortSignal) {
-    const rooms = []
     const menu = records(await this.space('roomMenu', signal))
-    let failed = 0,
-      successful = 0
-    for (const kind of menu) {
-      if (request.keyword && !kind.kindName?.includes(request.keyword)) continue
+    const kinds = menu.filter((kind) => !request.keyword || kind.kindName?.includes(request.keyword))
+    const groups = await readInOrder(kinds, signal, async (kind) => {
+      const rooms = []
       const sysKind = Number(kind.kindClass) || 1
       const params = new URLSearchParams({
         resvDates: request.date!.replaceAll('-', ''),
@@ -217,12 +214,10 @@ export class VenueAccess {
       let devices: Data[]
       try {
         devices = records(await this.space('reserve?' + params, signal))
-        successful++
       } catch (e) {
         signal.throwIfAborted()
-        if (!(e instanceof Notice) || e instanceof ServiceVerification || e instanceof LoginRequired) throw e
-        failed++
-        continue
+        if (!(e instanceof Notice) || isAccessError(e)) throw e
+        return
       }
       for (const room of devices) {
         const hours =
@@ -241,14 +236,16 @@ export class VenueAccess {
           available: free.map((pair) => pair.join('–')),
         })
       }
-    }
-    if (failed && !successful)
+      return rooms
+    })
+    const failed = groups.filter((rooms) => !rooms).length
+    if (failed && failed === groups.length)
       throw new UnverifiedList(
         '没有房间类型返回可核对的时段。' +
           failed +
           '类读取失败，尚未筛选人数和时间。不能判定无房，勿换时段重试，请核对服务和授权。',
       )
-    return { rooms, failed, needsEmail: await this.portal.spaceNeedsEmail?.() }
+    return { rooms: groups.flatMap((rooms) => rooms ?? []), failed, needsEmail: await this.portal.spaceNeedsEmail?.() }
   }
   private async seats(request: Query, signal: AbortSignal, snapshot: boolean, batch: SeatBatch = {}) {
     const selected = request.library ?? '35'

@@ -48,8 +48,8 @@ export function coverage(q: Study | Query, data: object, status: string) {
   }
 }
 
-// One short-lived, projected list per owner. No attachments, HTML, notice
-// bodies, action refs or persistent storage. A fresh first page replaces it.
+// One projected list OR a single requested long text per owner, in memory
+// only. Never retain other notices, raw HTML, attachments or action refs.
 type Snapshot = { key: string; at: number; value: CampusResult }
 export class ListPages {
   private snapshots = new WeakMap<object, Snapshot>()
@@ -57,8 +57,74 @@ export class ListPages {
     this.snapshots = new WeakMap()
   }
   async read(owner: object, request: CampusQuery, signal: AbortSignal, load: () => Promise<CampusResult>) {
-    signal.throwIfAborted()
     const { page = 1, ...query } = request
+    const data = await this.snapshot(
+      owner,
+      query,
+      page,
+      signal,
+      load,
+      (data) =>
+        data.entries.length > 60 &&
+        data.entries.length <= 6000 &&
+        Buffer.byteLength(JSON.stringify(data)) <= 1024 * 1024,
+    )
+    const offset = (page - 1) * 60
+    const total = data.entries.length
+    checkInput(!offset || offset < total, '列表页码超出范围，请从第 1 页重查。')
+    return {
+      ...data,
+      entries: data.entries.slice(offset, offset + 60),
+      page,
+      total,
+      nextPage: offset + 60 < total ? page + 1 : undefined,
+    }
+  }
+  async article(
+    owner: object,
+    request: CampusQuery & { noticeId?: string },
+    signal: AbortSignal,
+    load: () => Promise<CampusResult>,
+  ) {
+    const { page = 1, ...query } = request
+    if (!request.noticeId && !request.newsId) {
+      this.snapshots.delete(owner)
+      return load()
+    }
+    return this.snapshot(
+      owner,
+      query,
+      page,
+      signal,
+      async () => {
+        const data = await load()
+        if (!request.noticeId) return data
+        return { ...data, entries: data.entries.filter((entry) => entry.noticeId === request.noticeId) }
+      },
+      (data) => {
+        const [entry] = data.entries
+        return (
+          data.entries.length === 1 &&
+          !data.incompleteSources?.length &&
+          !entry.bodyIssue &&
+          !entry.attachments?.length &&
+          !!entry.body &&
+          entry.body.length > 4000 &&
+          Buffer.byteLength(JSON.stringify(data)) <= 256 * 1024 &&
+          Array.from(entry.body).length > 4000
+        )
+      },
+    )
+  }
+  private async snapshot(
+    owner: object,
+    query: object,
+    page: number,
+    signal: AbortSignal,
+    load: () => Promise<CampusResult>,
+    retain: (data: CampusResult) => boolean,
+  ) {
+    signal.throwIfAborted()
     const key = JSON.stringify([beijing(), query])
     const cache = this.snapshots
     const previous = cache.get(owner)
@@ -68,10 +134,7 @@ export class ListPages {
     const data = snapshot?.value ?? (await load())
     signal.throwIfAborted()
     checkInput(cache === this.snapshots, '会话已切换，请重新查询。')
-    const offset = (page - 1) * 60
-    const total = data.entries.length
-    checkInput(!offset || offset < total, '列表页码超出范围，请从第 1 页重查。')
-    if (!snapshot && total > 60 && total <= 6000 && Buffer.byteLength(JSON.stringify(data)) <= 1024 * 1024) {
+    if (!snapshot && retain(data)) {
       cache.set(owner, { key, at: Date.now(), value: data })
       const ref = new WeakRef(owner)
       const entry = new WeakRef(cache.get(owner)!)
@@ -85,10 +148,6 @@ export class ListPages {
     return {
       ...data,
       ...(snapshot ? { cached: true, observedAt: new Date(snapshot.at).toISOString() } : {}),
-      entries: data.entries.slice(offset, offset + 60),
-      page,
-      total,
-      nextPage: offset + 60 < total ? page + 1 : undefined,
       ...(page > 1 && !snapshot ? { more: '已重新读取来源，跨页合并前请核对首尾是否变化。' } : {}),
     }
   }

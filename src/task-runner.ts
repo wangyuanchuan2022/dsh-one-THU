@@ -1,8 +1,8 @@
-import type { CampusQuery, TaskWindow } from './campus.ts'
+import type { Campus, CampusQuery, TaskWindow } from './campus.ts'
 import type { RecordBatch } from './records.ts'
 import type { RecordPage, RecordRequest } from './record-types.ts'
 import type { CampusEntry, CampusResult, Result, Venue } from './shared.ts'
-import { day, failureKind, LoginRequired, UnverifiedList } from './input.ts'
+import { day, failureKind, isAccessError, LoginRequired, UnverifiedList } from './input.ts'
 import { readMessage } from './read-tools.ts'
 import {
   courseTopics,
@@ -14,6 +14,7 @@ import {
 import { TaskReport, incomplete, type Progress } from './task-pages.ts'
 
 type Readers = {
+  coursePair: Campus['coursePair']
   campus: (query: CampusQuery, signal: AbortSignal, taskWindow?: TaskWindow) => Promise<CampusResult>
   records: (query: RecordRequest, signal: AbortSignal, batch: RecordBatch) => Promise<RecordPage>
   mine: (area: Venue, signal: AbortSignal) => Promise<Result>
@@ -144,33 +145,42 @@ export async function runTask(plan: TaskPlan, read: Readers, parent: AbortSignal
     state.checked = 0
     const limit = topic === 'homework' ? 100 : 20
     if (selected.length > limit) incomplete(state, '课程过多，请用 courses 核对剩余课程并按 courseId 单查。')
-    for (const [courseId, course] of selected.slice(0, limit)) {
+    const targets = selected.slice(0, limit)
+    for (let i = 0; i < targets.length; i += 2) {
       signal.throwIfAborted()
-      try {
-        const result = await read.campus(
-          { topic, courseId },
-          signal,
-          topic === 'homework' ? plan.range : undefined,
-        )
-        checkSource(state, result)
-        for (const row of result.entries) {
-          if (topic === 'notices') {
-            if (!row.title) incomplete(state, '有公告缺少标题，无法核对是否匹配。')
-            if (
-              matches(row, plan) &&
-              !article(source, state, { ...row, courseId, detail: course + ' · ' + row.detail })
-            )
-              return
-          } else if (topic === 'files' || due(row, plan.range!, state)) {
-            if (!put(source, state, { ...row, courseId, course })) return
+      const pair = targets.slice(i, i + 2)
+      const results = await read.coursePair(
+        topic,
+        pair.map(([courseId]) => courseId),
+        signal,
+        topic === 'homework' ? plan.range : undefined,
+      )
+      let stop = false
+      for (const [j, item] of results.entries()) {
+        const [courseId, course] = pair[j]
+        try {
+          if (item.status === 'rejected') throw item.reason
+          const result = item.value
+          checkSource(state, result)
+          for (const row of result.entries) {
+            if (topic === 'notices') {
+              if (!row.title) incomplete(state, '有公告缺少标题，无法核对是否匹配。')
+              if (
+                matches(row, plan) &&
+                !article(source, state, { ...row, courseId, detail: course + ' · ' + row.detail })
+              )
+                return
+            } else if (topic === 'files' || due(row, plan.range!, state)) {
+              if (!put(source, state, { ...row, courseId, course })) return
+            }
           }
+          if (!result.incompleteSources?.length) state.checked++
+        } catch (error) {
+          failed(state, error, '课程「' + course + '」')
+          if (isAccessError(error)) stop = true
         }
-        if (!result.incompleteSources?.length) state.checked++
-      } catch (error) {
-        failed(state, error, '课程「' + course + '」')
-        if (loginRequired || failureKind(error) === 'verification' || failureKind(error) === 'permission')
-          break
       }
+      if (stop) break
     }
   }
   async function collect(source: TaskSource, state: Progress) {

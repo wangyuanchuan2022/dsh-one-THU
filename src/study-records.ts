@@ -1,3 +1,4 @@
+import { readInOrder } from './read-queue.ts'
 import { load } from 'cheerio/slim'
 import { check, recordsSchema, clockSchema, day } from './input.ts'
 import { assignmentList, pageRows, schoolReader, formatSchoolTime } from './school.ts'
@@ -24,24 +25,30 @@ export async function exams(
   const first = date ?? term?.first,
     last = date ?? term?.last
   check(first && last, '没有已核对的学期边界，请用 date 查询考试日期。')
-  const items: ReturnType<typeof import('./school.ts').schoolSchedule> = []
+  const windows: string[][] = []
   const read = schoolReader(portal)
   // Long ranges can return a JSP timeout instead of the requested JSONP.
   for (let start = first; start <= last; start = shiftDate(start, 42)) {
     signal.throwIfAborted()
     const through = shiftDate(start, 41)
-    const chunk: typeof items = await read('schedule', [start, through < last ? through : last], signal)
+    windows.push([start, through < last ? through : last])
+  }
+  const load = async (window: string[]) => {
+    const chunk: ReturnType<typeof import('./school.ts').schoolSchedule> = await read('schedule', window, signal)
     check(
       chunk.every((r) => r.courseName && day.safeParse(r.date).success),
       '校方日历字段不完整，无法确认考试。',
     )
     // A one-day request can return a wider calendar. Validate before narrowing the response.
-    for (const row of chunk) {
-      if (row.category.trim() !== '考试' || (date && row.date !== date)) continue
+    return chunk.filter((row) => {
+      if (row.category.trim() !== '考试' || (date && row.date !== date)) return false
       check(row.date >= first && row.date <= last, '教务返回了未知的考试日期，请核对。')
-      items.push(row)
-    }
+      return true
+    })
   }
+  // Establish the academic session before issuing more than one read.
+  const items = await load(windows[0])
+  for (const chunk of await readInOrder(windows.slice(1), signal, load)) items.push(...chunk)
   const time = (raw: string) => {
     return clockSchema.safeParse(raw).success ? raw : ''
   }

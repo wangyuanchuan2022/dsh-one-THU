@@ -1,3 +1,4 @@
+import { readInOrder } from './read-queue.ts'
 import { beijingIso, type CampusEntry } from './shared.ts'
 import { calendarKey, factId } from './facts.ts'
 import { load } from 'cheerio/slim'
@@ -436,22 +437,21 @@ async function ojAssignments(portal: Portal, signal: AbortSignal) {
     const base = '/api/course/' + part(course._id)
     const ranked = await portal.json('oj', base + '/rank', signal)
     const contests = recordsSchema.parse((ranked.courseRank ?? ranked.data?.courseRank)?.contests)
-    for (const contestEntry of contests) {
-      if (items.length >= 40) {
-        partial = true
-        break
-      }
+    const selected = contests.slice(0, 40 - items.length)
+    partial = selected.length < contests.length
+    const rows = await readInOrder(selected, signal, async (contestEntry) => {
       const result = await portal.json('oj', base + '/contest/' + part(contestEntry._id) + '/context', signal)
       const contest = result.context ?? result.data?.context
       check(contest?.schedule, 'OJ 未返回作业时间。')
-      items.push({
+      return {
         id: factId('oj', course._id, contestEntry._id),
         title: name(contestEntry.title || contest.metadata?.title),
         courseName: name(course.title),
         deadline: formatSchoolTime(contest.schedule.effectiveEndAt ?? contest.schedule.endAt),
         submitted: contest.status?.submitted === true,
-      })
-    }
+      }
+    })
+    items.push(...rows)
     if (partial) break
   }
   return { rows: items, partial }

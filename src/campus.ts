@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ReadQueue } from './read-queue.ts'
+import { readInOrder, ReadQueue } from './read-queue.ts'
 import { ListPages } from './read-results.ts'
 import {
   buildingAt,
@@ -19,6 +19,7 @@ import {
   day,
   semester,
   LoginRequired,
+  isAccessError,
   UnverifiedList,
   message,
 } from './input.ts'
@@ -166,7 +167,7 @@ export class Campus {
   private readonly abort = new AbortController()
   private session = new AbortController()
   private lastReading?: MeterSample
-  // Only issue detail requests for entries seen in this login. No bodies or links are cached.
+  // This authorization index contains only metadata for entries seen during this login.
   private readonly news = new Map<string, { id: string; title: string; entry: CampusEntry }>()
   invalidate() {
     this.pages.clear()
@@ -184,6 +185,26 @@ export class Campus {
     this.abort.abort()
   }
   async query(input: unknown, signal: AbortSignal, taskWindow?: TaskWindow): Promise<CampusResult> {
+    const { request, operationSignal, read } = this.prepare(input, signal, taskWindow)
+    if (request.topic === 'calendar' && !request.sync) {
+      operationSignal.throwIfAborted()
+      return calendarResult(request)
+    }
+    return this.queue.run(operationSignal, read)
+  }
+  // Task courses share a verified Learn session. Keep the tab exclusively
+  // until both reads settle, including on cancellation or a login challenge.
+  async coursePair(
+    topic: 'homework' | 'notices' | 'files',
+    ids: string[],
+    signal: AbortSignal,
+    range?: TaskWindow,
+  ) {
+    check(ids.length > 0 && ids.length <= 2, '每批仅可读取一至两门课程。')
+    const pair = ids.map((courseId) => this.prepare({ topic, courseId }, signal, range))
+    return this.queue.run(pair[0].operationSignal, () => Promise.allSettled(pair.map((item) => item.read())))
+  }
+  private prepare(input: unknown, signal: AbortSignal, taskWindow?: TaskWindow) {
     const request = campusQuery.parse(input)
     checkInput(!request.newsId || request.topic === 'news', 'newsId 仅用于 news 资讯正文。')
     checkInput(
@@ -216,7 +237,7 @@ export class Campus {
       operationSignal.throwIfAborted()
       return this.read(op, args, operationSignal)
     }
-    return this.queue.run(operationSignal, async () => {
+    const read = async (): Promise<CampusResult> => {
       const notes: string[] = [],
         entries: CampusEntry[] = []
       const result: CampusResult = { notes, entries }
@@ -239,7 +260,7 @@ export class Campus {
       }
       switch (request.topic) {
         case 'calendar': {
-          const extra = request.sync ? await call('calendar') : undefined
+          const extra = await call('calendar')
           operationSignal.throwIfAborted()
           return calendarResult(request, extra)
         }
@@ -327,30 +348,33 @@ export class Campus {
               markIncomplete(result, '网络学堂')
               notes.push('待查课程超过 100 门。请用 courses 翻页并按 courseId 补查 homework。')
             }
-            // Only read an already-authenticated course list in pairs. Settle
-            // the pair before releasing the lock or reporting a fatal error.
-            for (let i = 0; i < Math.min(limit, all.length); i += 2) {
-              const pair = all.slice(i, i + 2)
-              const batch = await Promise.allSettled(pair.map(async (r) => call('pending', validId(r.id))))
-              operationSignal.throwIfAborted()
-              for (const [j, item] of batch.entries()) {
-                const name = text(pair[j].name)
-                await part(
-                  '课程「' + name + '」的作业',
-                  async () => {
-                    if (item.status === 'rejected') throw item.reason
-                    const assignments = due(rows(item.value), name)
-                    if (
-                      item.value.complete === false ||
-                      assignments.some((a) => a.completion?.needsVerification)
-                    )
-                      markIncomplete(result, '网络学堂')
-                    else result.courseScan!.checked++
-                    return assignments
-                  },
-                  '网络学堂',
-                )
+            const selected = all.slice(0, limit)
+            let blocked = false
+            const batch = await readInOrder(selected, operationSignal, async (course) => {
+              if (blocked) return
+              try {
+                const data = await call('pending', validId(course.id))
+                const assignments = due(rows(data), text(course.name))
+                const incomplete = data.complete === false || assignments.some((a) => a.completion?.needsVerification)
+                return { assignments, incomplete }
+              } catch (error) {
+                if (error instanceof LoginRequired) throw error
+                if (isAccessError(error)) blocked = true
+                return { error }
               }
+            })
+            for (const [index, item] of batch.entries()) {
+              if (!item) break
+              await part(
+                '课程「' + text(selected[index].name) + '」的作业',
+                async () => {
+                  if ('error' in item) throw item.error
+                  if (item.incomplete) markIncomplete(result, '网络学堂')
+                  else result.courseScan!.checked++
+                  return item.assignments
+                },
+                '网络学堂',
+              )
             }
             if (skipped) notes.push('网络学堂有 ' + skipped + ' 门课标注待交数为零，未逐门核实。')
             return []
@@ -622,6 +646,7 @@ export class Campus {
       }
       operationSignal.throwIfAborted()
       return result
-    })
+    }
+    return { request, operationSignal, read }
   }
 }

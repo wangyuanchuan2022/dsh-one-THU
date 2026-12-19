@@ -22,6 +22,14 @@ export class LoginRequired extends Notice {}
 export class ServiceVerification extends Notice {}
 export class ServiceClosed extends Notice {}
 export class ServicePermission extends Notice {}
+export function isAccessError(error: unknown) {
+  return (
+    error instanceof LoginRequired ||
+    error instanceof ServiceVerification ||
+    error instanceof ServicePermission ||
+    error instanceof ServiceClosed
+  )
+}
 export function failureKind(error: unknown) {
   if (error instanceof InputError) return 'input'
   if (error instanceof UnverifiedList) return 'unverified'

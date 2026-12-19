@@ -1,4 +1,5 @@
-import { recordsSchema, LoginRequired, ServiceVerification } from './input.ts'
+import { readInOrder } from './read-queue.ts'
+import { recordsSchema, isAccessError } from './input.ts'
 import type { Portal } from './portal.ts'
 import { factId } from './facts.ts'
 
@@ -97,6 +98,8 @@ export async function rainAssignments(
     )
     const events = recordsSchema.parse(data.data?.activities)
     partial ||= events.length >= 200
+    const tasks = []
+    const pending = new Map<string, number>()
     for (const event of events) {
       const type = Number(event.type)
       if (type !== 19 && type !== 20) continue
@@ -109,12 +112,13 @@ export async function rainAssignments(
         (deadline.slice(0, 10) < from || deadline.slice(0, 10) > to)
       )
         continue
-      let status: Status =
+      const fallback: Status =
         content.submitted === true ? '已交' : content.submitted === false ? '未交' : unverified
       const leaf = content.leaf_type_id
+      let path: string | undefined
       if (validId(leaf)) {
         const sku = validId(content.sku_id) ? '&sku_id=' + content.sku_id : ''
-        const path =
+        path =
           type === 19
             ? '/mooc-api/v1/lms/exercise/get_exercise_list/' +
               leaf +
@@ -122,30 +126,45 @@ export async function rainAssignments(
               classroom +
               '&term=latest&uv_id=2598'
             : '/v/exam/cover?exam_id=' + leaf + '&classroom_id=' + classroom + sku
-        if (!statuses.has(path) && statuses.size < 60 && failures < 3) {
-          signal.throwIfAborted()
-          try {
-            const detail = await portal.json('rain', path, signal, { timeout: 6000 })
-            statuses.set(path, type === 19 ? exerciseStatus(detail?.data) : examStatus(detail?.data))
-            failures = 0
-          } catch (error) {
-            signal.throwIfAborted()
-            if (error instanceof LoginRequired || error instanceof ServiceVerification) throw error
-            failures++
-            incompleteStatus = true
-            statuses.set(path, unverified)
-          }
-        }
-        const verified = statuses.get(path)
-        if (verified && verified !== unverified) status = verified
-        if (!verified) incompleteStatus = true
+        if (!statuses.has(path) && statuses.size + pending.size < 60) pending.set(path, type)
       }
-      items.push({
+      tasks.push({
+        path,
+        fallback,
         id: factId('rain', classroom, type, leaf ?? event.id ?? [event.title || content.title, deadline]),
         exam: type === 20,
         title: name(event.title || content.title || content.name || '作业'),
         courseName: name(course.name),
         deadline,
+      })
+    }
+    // Reserve at most the remaining failure budget, and account for the
+    // responses in source order. A third consecutive failure ends enrichment.
+    const details = [...pending]
+    for (let i = 0; i < details.length && failures < 3;) {
+      const pair = details.slice(i, i + Math.min(2, 3 - failures))
+      const results = await readInOrder(pair, signal, async ([path, type]) => {
+        try {
+          const detail = await portal.json('rain', path, signal, { timeout: 6000 })
+          return type === 19 ? exerciseStatus(detail?.data) : examStatus(detail?.data)
+        } catch (error) {
+          if (isAccessError(error)) throw error
+          return undefined
+        }
+      })
+      for (const [j, result] of results.entries()) {
+        failures = result ? 0 : failures + 1
+        if (!result) incompleteStatus = true
+        statuses.set(pair[j][0], result ?? unverified)
+      }
+      i += pair.length
+    }
+    for (const { path, fallback, ...task } of tasks) {
+      const verified = path && statuses.get(path)
+      if (path && !verified) incompleteStatus = true
+      const status = verified && verified !== unverified ? verified : fallback
+      items.push({
+        ...task,
         status,
         submitted: status === '已交' || status === '已批改',
         graded: status === '已批改',

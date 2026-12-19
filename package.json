@@ -55,6 +55,7 @@
     "typecheck": "tsc --noEmit",
     "check:tools": "node --test tests/tool-contract.test.mjs",
     "test": "npm run build && node --test --test-concurrency=1 tests/*.test.mjs",
+    "benchmark:queries": "node --expose-gc tests/query-benchmark.mjs",
     "benchmark:seats": "node --expose-gc tests/seat-benchmark.mjs",
     "benchmark:venues": "node tests/venue-benchmark.mjs",
     "benchmark": "npm run build && node --expose-gc tests/benchmark.mjs",

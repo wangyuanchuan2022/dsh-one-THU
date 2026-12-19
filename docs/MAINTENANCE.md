@@ -136,6 +136,7 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 | `tests/standalone.test.mjs` | 构建产物、运行依赖、统一登录提示与参数白名单 | 离线，无登录态 |
 | `tests/audit.test.mjs`、`tests/tool-contract.test.mjs` | 同名作业、分页与刷新、重复失败、目录同步、学期范围和构建差异 | `node --test tests/audit.test.mjs` 和 `npm run check:tools` |
 | `tests/tasks.test.mjs` | 31 个来源的本地发现、排除优先、学堂与教务共享读取、公告和新闻范围、分页、取消、授权失效及操作隔离 | `node --test tests/tasks.test.mjs`，打包后用 `npm run chat:news` 验证真实宿主回执 |
+| `tests/query-performance.test.mjs` | 校历排队、两路读取的顺序与取消、验证和权限失败、作业上限与连续失败、正文续页隔离与时效 | 离线，无登录态 |
 | `tests/query-integrity.test.mjs` | 逐个核对所有规范事项、只查目录、汇款拒绝与会话切换、并发取消、学堂上限、分馆缺项和跨页尾项 | 离线，无登录态 |
 | `tests/webvpn.test.mjs` | WebVPN 封装地址还原、认证后的 INFO 状态识别、封装页内读取与门户目录 | 离线 Chrome 与合成响应 |
 | `tests/handoff.test.mjs` | 门户登录标记、补充验证、异步余额、座位重连上限、研讨间部分失败、体育网页只读查询 | 离线 Chrome 和合成响应 |
@@ -191,6 +192,10 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 每个场景预热 3 次。大小场地和面板各测 15 次，带课表汇总测 25 次，日程测 9 次。面板连续读取 2560 个场次并保留最多 5000 个操作引用。随后在同一面板模拟门户即时返回，状态查询测 25 批，每批 50 次，按每批均摊耗时计算分位数。输出中位数、P95、进程平均 CPU 毫秒，聊天场景另含操作引用数和 UTF-8 返回字节。
 
 每次或每批结束后采样 Node 进程，`peakHeap` 和 `peakRss` 是采样最大值，`retainedHeap` 是场景结束后主动回收一次的堆占用，单位均为字节。进程包含运行时和前序场景保留的数据，采样可能遗漏瞬时峰值。比较版本时请用同一基准脚本、同一 Node 和依赖，交替运行多次取中位数。文本估算沿用本机 DSH 固定密度估算方式，不能代表实际计费。日程主要在等待，短测 CPU 可能低于系统计时精度。
+
+### 跨服务查询
+
+运行 `npm run benchmark:queries`。在同一机器上将同一份 `tests/query-benchmark.mjs` 分别放入基线和待测工作区，使用相同依赖，依次运行。程序在隔离目录加载源码，以可控延迟模拟校方读取，校验输出条数、顺序和并发上限。每项预热一次再取五次中位数，输出耗时、模拟调用次数和并发峰值。再用 `node tests/query-browser-benchmark.mjs` 核验八门课的组合请求和返回顺序。另以 `node --test --test-name-pattern="background web searches" tests/sports.test.mjs` 在隔离 Chrome 验证两馆当日与四馆跨日的网页路径。详见源码仓库中的 `docs/QUERY-PERFORMANCE.md`。
 
 ### 场馆链路与对话成本
 

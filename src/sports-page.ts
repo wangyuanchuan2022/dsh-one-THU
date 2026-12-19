@@ -751,11 +751,13 @@ export async function sportsPage(page: Page, request: Query, operationSignal: Ab
   const results: Array<Awaited<ReturnType<typeof slots>> | undefined> = []
   const stop = new AbortController()
   const signal = AbortSignal.any([operationSignal, stop.signal])
+  const startup = new AbortController()
   let cursor = 0
   let firstError: Notice | undefined
   async function readVenues(tab: Page) {
     while (cursor < names.length && !signal.aborted) {
       const index = cursor++
+      if (cursor === names.length) startup.abort()
       const name = names[index]
       const started = performance.now()
       try {
@@ -780,11 +782,14 @@ export async function sportsPage(page: Page, request: Query, operationSignal: Ab
     let extra: Page | undefined
     try {
       try {
+        // Stop waiting for an unused tab once every venue has an owner.
+        // Active calendar reads use the service signal and still drain.
+        const ready = AbortSignal.any([signal, startup.signal])
         extra = await page.context().newPage()
-        signal.throwIfAborted()
-        await extra.goto(home, { waitUntil: 'domcontentloaded', timeout: 3500, signal })
+        ready.throwIfAborted()
+        await extra.goto(home, { waitUntil: 'domcontentloaded', timeout: 3500, signal: ready })
         if (!same(extra)) return
-        await extra.getByText('个人中心', { exact: true }).first().waitFor({ timeout: 1500, signal })
+        await extra.getByText('个人中心', { exact: true }).first().waitFor({ timeout: 1500, signal: ready })
         if (!same(extra) || await extra.getByText('统一身份认证登录', { exact: true }).first().isVisible()) return
       } catch {
         // No venue has been taken from the queue. The main tab continues alone.

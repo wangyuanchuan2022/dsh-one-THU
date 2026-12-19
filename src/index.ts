@@ -274,9 +274,12 @@ export function register(ctx: Host, board: Board, campus = new Campus(schoolRead
     signal: AbortSignal,
     taskWindow?: Parameters<Campus['query']>[2],
   ) {
+    return withCampus(() => campus.query(input, signal, taskWindow))
+  }
+  async function withCampus<T>(read: () => Promise<T>) {
     const release = board.courses?.portal?.hold?.()
     try {
-      return await campus.query(input, signal, taskWindow)
+      return await read()
     } finally {
       release?.()
     }
@@ -554,6 +557,7 @@ export function register(ctx: Host, board: Board, campus = new Campus(schoolRead
               input.plan,
               {
                 campus: campusQueryWithSession,
+                coursePair: (...args) => withCampus(() => campus.coursePair(...args)),
                 records: (q, signal, batch) => readRecords(q, signal, exec.agent, batch),
                 mine: (area, signal) => board.read(exec.agent, { area, action: 'mine' }, signal, 'snapshot'),
               },
@@ -584,16 +588,14 @@ export function register(ctx: Host, board: Board, campus = new Campus(schoolRead
           }
           if (input.topic === 'plan')
             return dayPlan(input, board, exec.agent, exec.signal, campusQueryWithSession)
-          if (input.topic === 'notices') {
-            const data = await campusQueryWithSession(
-              { topic: 'notices', courseId: input.courseId },
-              exec.signal,
+          if (input.topic === 'notices' || input.topic === 'news') {
+            const q = input
+            const data = await campus.pages.article(exec.agent, q, exec.signal, () =>
+              campusQueryWithSession(q.topic === 'news' ? q : {topic: 'notices', courseId: q.courseId}, exec.signal),
             )
-            return noticeResult(data, 'noticeId' in input ? input.noticeId : undefined, input.page)
-          }
-          if (input.topic === 'news') {
-            const data = await campusQueryWithSession(input, exec.signal)
-            return newsResult(data, input.newsId, input.page)
+            return q.topic === 'news'
+              ? newsResult(data, q.newsId, q.page)
+              : noticeResult(data, 'noticeId' in q ? q.noticeId : undefined, q.page)
           }
           return campus.pages.read(exec.agent, input, exec.signal, () =>
             campusQueryWithSession(input, exec.signal),

@@ -298,7 +298,8 @@ test('background web searches overlap at most two calendars, drain on auth and c
     peak = Math.max(peak, ctx.pages().length)
     if (u.pathname === '/venue/') {
       if (helper && mode === 'fallback') return route.abort()
-      return route.fulfill({ contentType: 'text/html;charset=utf-8', body: html([lib.beijing(), date], false, true) })
+      if (helper && mode === 'idle') return route.fulfill({ contentType: 'text/html', body: '<main></main>' })
+      return route.fulfill({ contentType: 'text/html;charset=utf-8', body: html([lib.beijing(), date], false, mode !== 'idle') })
     }
     if (!u.pathname.endsWith('/current/page')) {
       unexpected.push(u.pathname)
@@ -309,26 +310,28 @@ test('background web searches overlap at most two calendars, drain on auth and c
     calls.push({ id, day, helper })
     if (mode === 'auth' && helper) return route.fulfill({ status: 403, json: {} })
     if (mode === 'partial' && id === 'two') return route.fulfill({ status: 503, json: {} })
-    await new Promise((resolve) => setTimeout(resolve, id === 'one' ? 200 : 110))
+    if (mode !== 'idle') await new Promise((resolve) => setTimeout(resolve, id === 'one' ? 200 : 110))
     return route.fulfill({ json: ok({ total: 1, records: [state(id, day)] }) }).catch(() => {})
   })
-  for (mode of ['single', 'dual', 'fallback', 'partial', 'auth']) {
+  for (mode of ['single', 'dual', 'fallback', 'idle', 'partial', 'auth']) {
     if (mode !== 'single') lib.backgroundAuth.set(ctx, {})
     calls.length = peak = 0
+    const day = mode === 'idle' ? lib.beijing() : date
+    if (mode === 'idle' || mode === 'partial') await page.goto('about:blank')
     const start = performance.now()
-    const read = lib.sportsPage(page, search(), signal())
+    const read = lib.sportsPage(page, search('羽毛球', day), signal())
     if (mode === 'auth') {
       await assert.rejects(read, lib.ServiceVerification)
       assert.equal(lib.backgroundAuth.get(ctx).site, 'sport')
       assert.ok(calls.every((c) => ['one', 'two'].includes(c.id)))
     } else {
       const result = await read
-      t.diagnostic(mode + ' web four venues ms ' + Math.round(performance.now() - start))
-      const ids = ['one', 'two', 'three', 'four'].filter((id) => mode !== 'partial' || id !== 'two')
+      t.diagnostic(mode + ' web venues ms ' + Math.round(performance.now() - start))
+      const ids = mode === 'idle' ? ['one', 'two'] : ['one', 'two', 'three', 'four'].filter((id) => mode !== 'partial' || id !== 'two')
       assert.deepEqual(result.errors, mode === 'partial' ? ['乙馆羽毛球'] : [])
       assert.deepEqual(result.available.filter((r) => !r.blocked).map((r) => r.sceneUuid), ids)
-      assert.ok(result.available.every((r) => r.date === date))
-      assert.equal(calls.length, mode === 'partial' ? 7 : 8)
+      assert.ok(result.available.every((r) => r.date === day))
+      assert.equal(calls.length, mode === 'idle' ? 2 : mode === 'partial' ? 7 : 8)
       assert.equal(calls.some((c) => c.helper), ['dual', 'partial'].includes(mode))
     }
     assert.equal(peak, mode === 'single' ? 1 : 2)
