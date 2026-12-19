@@ -2,7 +2,8 @@ import { z } from 'zod'
 import type { Board } from './board.ts'
 import { buildingAt } from './facts.ts'
 import { campusQuery } from './campus.ts'
-import { beijing, libraries, semester, type CampusResult } from './shared.ts'
+import { beijing, titles, semester, type CampusResult } from './shared.ts'
+import { agendaSources, branchLabel } from './read-results.ts'
 import {
   checkInput,
   day,
@@ -16,7 +17,9 @@ import {
 
 // Keep the public tools small. The combined request is read-only and never issues refs.
 export const campusTool = campusQuery.extend({
-  topic: z.enum([...campusQuery.shape.topic.options, 'plan', 'services', 'records']),
+  topic: z
+    .enum([...campusQuery.shape.topic.options, 'plan', 'services', 'records'])
+    .describe('按日课表agenda，校历calendar，教务、借阅及办事记录records，课程列表courses，校园新闻news'),
   filter: z
     .string()
     .trim()
@@ -34,7 +37,8 @@ export const campusTool = campusQuery.extend({
     .describe('services 搜 INFO，records 用事项全名或 services 返回的 records 查询词'),
   refresh: z.boolean().optional().describe('仅公开records刷新'),
   sync: z.boolean().optional().describe('services本人目录/calendar补查学期/部分records校内源'),
-  page: campusQuery.shape.page.describe('news/services/records/notices 1–100'),
+  page: campusQuery.shape.page.describe('按 nextPage 翻页，1–100，原条件不变'),
+  scope: z.literal('directory').optional().describe('仅 services：本地查能力，不读记录或开窗'),
   noticeId: z
     .string()
     .regex(/^[a-f0-9]{16}$/)
@@ -64,6 +68,7 @@ const directoryInput = z.strictObject({
   keyword: campusTool.shape.keyword,
   sync: campusTool.shape.sync,
   page: campusTool.shape.page,
+  scope: campusTool.shape.scope,
 })
 const planInput = z.strictObject({
   topic: z.literal('plan'),
@@ -97,7 +102,9 @@ export function readExample(input: unknown, study: boolean) {
         if (value?.keyword === '作业详情' || value?.keyword === '课程讨论') return { topic: 'courses' }
         return { topic }
       case 'services':
-        return { topic, keyword: '考试安排' }
+        return value?.scope === 'directory'
+          ? { topic, scope: 'directory', keyword: '考试安排' }
+          : { topic, keyword: '考试安排' }
       case 'classrooms':
         return { topic: 'buildings' }
       case 'homework':
@@ -148,7 +155,7 @@ function parse<S extends z.ZodRawShape>(schema: z.ZodObject<S>, value: unknown, 
   const formats = [
     fields.has('date') ? 'date 需有效北京日期 YYYY-MM-DD。' : '',
     fields.has('courseId') ? 'courseId 用 courses 返回的字符串。' : '',
-    fields.has('page') ? 'page 用 1–100 的整数。' : '',
+    fields.has('page') ? 'page 用 1–' + (Object.hasOwn(schema.shape, 'area') ? 200 : 100) + ' 的整数。' : '',
   ]
   throw new InputError('请核对' + hint + '。' + formats.join('') + help)
 }
@@ -202,6 +209,10 @@ export function studyInput(input: unknown) {
   }
   if (topic === 'services') {
     const data = parse(directoryInput, input)
+    checkInput(
+      !data.scope || (!!data.keyword && !data.sync),
+      'scope=directory 必填 keyword，不能同步本人目录。',
+    )
     checkInput(data.keyword || (data.page ?? 1) === 1, 'services 翻页需 keyword，可填分类名。')
     return data
   }
@@ -251,7 +262,7 @@ export function newsResult(result: CampusResult, newsId?: string, page = 1) {
     ...result,
     page,
     total: result.entries.length,
-    nextPage: result.entries.length === 20 && page < 100 ? page + 1 : undefined,
+    nextPage: result.entries.length === 20 ? page + 1 : undefined,
     hint: result.entries.length
       ? '推荐前用 topic=news 加候选 newsId 逐篇读正文，正文从第 1 页开始。'
       : undefined,
@@ -303,7 +314,7 @@ export async function dayPlan(
     }
   }
   const data = await part('agenda', () => agenda({ topic: 'agenda', date, rain, oj }, signal))
-  const incomplete = new Set(data?.incompleteSources)
+  const incomplete = new Set(data ? data.incompleteSources : agendaSources(q))
   if (data?.scheduleIncomplete) failures.push('agenda · 教务日程未完整加载，详见 agenda.notes。')
   const agendaItems =
     data?.entries.filter(
@@ -324,17 +335,23 @@ export async function dayPlan(
   async function readSeats() {
     const seats = []
     for (const library of new Set(q.libraries)) {
-      const name = libraries[Number(library) as keyof typeof libraries]
+      const name = branchLabel(library)
       const snapshot = await part('seat/' + library, () =>
         board.read(owner, { area: 'seat', action: 'search', date, library }, signal, 'snapshot'),
       )
-      if (!snapshot) continue
+      if (!snapshot) {
+        incomplete.add(name)
+        continue
+      }
       if (snapshot.incompleteSources?.length) incomplete.add(name)
       const rows = (snapshot.rows ?? [])
         .filter((r) => r.snapshot)
         .sort((a, b) => b.snapshot!.available - a.snapshot!.available)
+      if (!rows.length || rows.length > 5) incomplete.add(name)
       seats.push({
         library: name,
+        total: rows.length,
+        ...(rows.length > 5 ? { expand: { area: 'seat', action: 'search', date, library } } : {}),
         observedAt: snapshot.observedAt,
         areas: rows.slice(0, 5).map((r) => ({
           floor: r.floor,
@@ -369,7 +386,11 @@ export async function dayPlan(
   if (sportResult.status === 'rejected') throw sportResult.reason
   const seats = seatResult.value
   const sport = sportResult.value
+  if (!sport) incomplete.add(titles.sport)
   for (const source of sport?.incompleteSources ?? []) incomplete.add(source)
+  if (agendaItems.length > 60) {
+    for (const source of agendaSources(q)) incomplete.add(source)
+  }
   if (verified) {
     for (const group of sport?.summary ?? [])
       for (const slot of group.times) {
@@ -382,6 +403,9 @@ export async function dayPlan(
     date,
     agenda: {
       entries: agendaItems.slice(0, 60),
+      total: agendaItems.length,
+      courseScan: data?.courseScan,
+      ...(agendaItems.length > 60 ? { expand: { topic: 'agenda', date, rain, oj } } : {}),
       notes: data?.notes,
       occupied,
       warning: !verified

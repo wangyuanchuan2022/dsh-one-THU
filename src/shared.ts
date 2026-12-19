@@ -121,6 +121,7 @@ export function markIncomplete(result: Coverage, source: string) {
   if (!labels.includes(source)) labels.push(source)
 }
 export type CampusResult = Coverage & {
+  courseScan?: { candidates: number; checked: number; skipped: number }
   scheduleIncomplete?: boolean
   calendar?: SchoolWeek
   terms?: Term[]

@@ -11,6 +11,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | `src/index.ts`、`src/input.ts` | 注册三个对话工具和一个精确路由，严格解析请求，对接 DSH 审批 |
+| `src/capabilities.ts`、`src/read-results.ts`、`src/read-queue.ts` | 本地能力目录、查询范围与分页、同一服务的读取排队和取消 |
 | `src/portal.ts`、`src/browser-profile.ts` | 管理共享浏览器、站点白名单、同源访问、保留登录、独占使用和退出 |
 | `src/ratings.ts` | 校方教评分档与社区课程评分，分别校验与缓存 |
 | `src/handoff.ts` | 处理各服务的官方认证入口、本人验证提示和活动室办理指引 |
@@ -151,7 +152,17 @@ Host 先生成预览，向 `ctx.approval.request` 传入当前 `agent`、`callId
 
 ### `one_thu_campus`
 
-只读。必填 `topic`。常规列表返回 `entries`、`notes` 和适用的 `balance`、`low`。对话最多返回 60 行及 `total`、截断提示。面板显示本次取得的完整结果。直接查询、办事导航和综合计划使用单独结构。
+只读。必填 `topic`。常规列表返回 `entries`、`notes` 和适用的 `balance`、`low`。对话每页最多返回 60 行及 `total`。面板显示本次取得的完整结果。直接查询、办事导航和综合计划使用单独结构。
+
+### 先确定范围，再核对完整性
+
+- 只问有哪些能力或事项名含混时，调用 `{"topic":"services","scope":"directory","keyword":"借着的书什么时候还"}`。只查本机索引，不触发登录、返回操作引用或读取业务，禁止与 `sync:true` 同用。要找可打开的官网入口可以用普通 `services`。两种目录的命中均不证明本人有权限。
+- `candidates[].route` 中的 `records/当前借阅` 对应 `{"topic":"records","keyword":"当前借阅"}`，`campus/agenda` 对应 `{"topic":"agenda"}`，`search/seat/search` 对应 `one_thu_search` 的 `area=seat, action=search`。事项的 `required` 指明还需传入的字段，`date`、`semester` 标记可选条件，二者互斥。候选是提示，不能自动遍历。只问入口到此停止，同名或范围不明先询问。聊天读取科研、财务或机构的汇款认领记录，逐页请求本人单次批准，拒绝返回 `denied`。
+- 业务查询和目录回执中的 `requested` 只列本次参数明确请求的来源。用用户原话核对有没有漏掉的来源。例如只传 `agenda` 不包括雨课堂或 OJ。每个来源在本页已核实的列入 `completed`，未核实、上游截断或仍待展开的看 `missing`、`incompleteSources` 和说明。登录、状态、验证、写操作与抛出的错误保留各自格式。
+- `complete=true` 只表示本次返回覆盖请求的可读范围。查询目录、列表、单篇正文、指定数量的房间和查询时余座各有独立范围。即使列表完整也不能据此推断正文、未来余量或预约资格。不可把流程说明当作本人的办理结果。
+- 需要全部内容时从第 1 页开始，每次仅把 `page` 改成 `nextPage`，保留其他参数。兼容旧字段 `next`。末页单独返回时仍为 `complete=false`。逐页检查来源、失败、重复和数据变化，累计所有页均已取得且没有缺项才可说查全。达到上限时缩小范围，不能继续递增页码。不要跨页拼接不同登录、筛选条件或已变化的结果。
+- 常规长列表每个会话最多在内存中保留一份投影 60 秒，最多 6000 行且序列化后不超过 1 MiB。限相同参数、同一北京时间自然日的后续页使用。第 1 页重新读取，退出或切换账号时清理。重读后的后续页带 `more` 提醒。公告、新闻、场馆、办事目录与直接查询不使用这份快照。
+- `agenda.courseScan` 记录去重后的学堂候选课程数 `candidates`、核实数 `checked` 和待交计数为零而跳过的课程数 `skipped`。最多查 100 门，同时最多两门。若要求全面核对，按 `courses` 翻页取得课程标识，再查必要的 `homework`，统一核对截止日和状态。综合 `plan` 的 `agenda` 最多 60 条，单馆 `seats` 最多 5 区。摘要截断时按 `expand` 分别调用日程或座位查询。保留其他来源的成功结果。
 
 对话工具 `one_thu_campus` 和 `one_thu_search` 的 `kind=input` 错误附带结构化 `example`，示范所需字段或前置查询。示例中的日期、课名和场馆仅说明格式。保留用户的真实意图，缺少必要条件时先询问。不要把示例直接当作用户请求。写操作不生成示例引用，也不自动重试。
 

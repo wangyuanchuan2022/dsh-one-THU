@@ -154,6 +154,7 @@ export function project(request: Query, data: any): Search {
     }
   }
   if (request.action === 'lotteries') {
+    if (data.mine?.length >= 50) context.incompleteSources = [titles.sport]
     for (const draw of recordsSchema.parse(data.mine)) {
       const info = draw.lotteryDraw
         ? draw.winLottery
@@ -184,7 +185,10 @@ export function project(request: Query, data: any): Search {
           ),
         )
       }
-      if (options.length === 50) message = '只显示最近 50 条记录。'
+      if (options.length >= 50) {
+        context.incompleteSources = [titles.sport]
+        message = '只显示最近 50 条记录。'
+      }
       if (data.webOnly || data.some((item: any) => item.webOnly))
         message = '已读取学校页面的预约记录。取消操作请在该页面核对并完成。'
     } else if (request.area === 'space') {
@@ -217,8 +221,10 @@ export function project(request: Query, data: any): Search {
           ),
         )
       }
-      if (data.total > options.length)
-        message = '共 ' + data.total + ' 条，仅显示最近 ' + options.length + ' 条。'
+      if (data.total > options.length || (data.total == null && options.length >= 100)) {
+        context.incompleteSources = [titles.space]
+        message = '仅显示最近 ' + options.length + ' 条，请核对完整订单。'
+      }
     } else if (request.area === 'seat') {
       for (const booking of recordsSchema.parse(data.bookings))
         options.push(

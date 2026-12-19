@@ -103,7 +103,7 @@ export const libraryId = z
   .enum([...Object.keys(libraries), ...Object.keys(branchNames)] as [string, ...string[]])
   .transform((value) => branchNames[value] ?? value)
 export const query = z.strictObject({
-  area,
+  area: area.describe('course选课和评价，sport体育，seat图书馆座位，space研讨间，room活动室'),
   action: z.enum([
     'login',
     'status',
@@ -135,7 +135,7 @@ export const query = z.strictObject({
   durationMinutes: z.int().min(1).max(1440).optional(),
   limit: z.int().min(1).max(25).optional().describe('研讨间数1–25'),
   summaryOnly: z.boolean().optional().describe('无ref，勿分页'),
-  page: z.int().min(1).max(200).optional().describe('课程/球场明细1–200'),
+  page: z.int().min(1).max(200).optional().describe('列表页码1–200，按nextPage续查'),
   date: day.optional().describe('北京YYYY-MM-DD'),
   library: libraryId.optional().describe('仅今明两天，单馆'),
   available: z.boolean().optional().describe('只查有余量的课程'),

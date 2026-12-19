@@ -175,6 +175,7 @@ Portal.prototype.json=async function(site,path,signal,options={}){
         assert.match(campus.description, /records.*keyword.*classrooms.*building.*week/)
         assert.match(campus.description, /services.*INFO.*records.*keyword/)
         assert.equal(campus.input_schema.properties.sport.type, 'string')
+        assert.match(campus.input_schema.properties.scope.description, /不读记录/)
         assert.deepEqual(campus.input_schema.required, ['topic'])
         const value = results.length ? toolText(results.at(-1)) : undefined
         if (!results.length) {
@@ -197,12 +198,16 @@ Portal.prototype.json=async function(site,path,signal,options={}){
           value.rows[0].slice(0, 4).join(' ') === '2027-01-09 示例考试 09:00 11:00'
         ) {
           name = 'one_thu_campus'
+          assert.equal(value.complete, true)
+          assert.deepEqual(value.completed, ['考试安排'])
           input = { topic: 'records', keyword: '未完成课组' }
         } else if (results.length === 3 && result.includes('示例计算课组') && result.includes('差学分')) {
           name = 'one_thu_campus'
           input = { topic: 'records', keyword: '网站上线内容审核备案' }
         } else if (results.length === 4 && value.kind === 'permission' && value.status === 'unverified') {
           assert.equal(value.quality.needsVerification, true)
+          assert.deepEqual(value.missing, ['网站上线内容审核备案'])
+          assert.equal(value.complete, false)
           assert.equal(value.rows, undefined)
           name = 'one_thu_campus'
           input = { topic: 'services', keyword: '考场' }

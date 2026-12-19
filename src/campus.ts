@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { ReadQueue } from './read-queue.ts'
+import { ListPages } from './read-results.ts'
 import {
   buildingAt,
   checkOccurrences,
@@ -68,7 +70,7 @@ export const campusQuery = z.strictObject({
   weekday: z.int().min(1).max(7).optional().describe('周一至日1–7'),
   period: z.int().min(1).max(6).optional().describe('大节1–6'),
   threshold: z.number().min(0).max(99999).optional().describe('校园卡预警线0–99999元'),
-  page: z.int().min(1).max(100).optional().describe('新闻页码'),
+  page: z.int().min(1).max(100).optional().describe('按 nextPage 续查'),
   newsId: z
     .string()
     .regex(/^[a-f0-9]{16}$/)
@@ -151,20 +153,23 @@ function calendarResult(request: CampusQuery, extra?: Term[]): CampusResult {
 }
 
 export class Campus {
+  readonly pages = new ListPages()
   private readonly abort = new AbortController()
   private session = new AbortController()
   private lastReading?: MeterSample
   // Only issue detail requests for entries seen in this login. No bodies or links are cached.
   private readonly news = new Map<string, { id: string; title: string; entry: CampusEntry }>()
   invalidate() {
+    this.pages.clear()
     this.lastReading = undefined
     this.news.clear()
     this.session.abort()
     this.session = new AbortController()
   }
-  private busy = false
+  private readonly queue = new ReadQueue()
   constructor(private readonly read: Read) {}
   close() {
+    this.pages.clear()
     this.lastReading = undefined
     this.news.clear()
     this.abort.abort()
@@ -186,11 +191,12 @@ export class Campus {
         '请选择 1900 至 2100 年的日期。',
       )
       checkInput(
-        Object.keys(request).every((key) => ['topic', 'date', 'semester', 'week', 'sync'].includes(key)),
+        Object.keys(request).every((key) =>
+          ['topic', 'date', 'semester', 'week', 'sync', 'page'].includes(key),
+        ),
         '周历仅支持日期、学期、周次和同步选项。',
       )
     }
-    check(!this.busy, '学习与生活查询进行中，请稍候。')
     const operationSignal = AbortSignal.any([
       signal,
       this.abort.signal,
@@ -201,8 +207,7 @@ export class Campus {
       operationSignal.throwIfAborted()
       return this.read(op, args, operationSignal)
     }
-    this.busy = true
-    try {
+    return this.queue.run(operationSignal, async () => {
       const notes: string[] = [],
         entries: CampusEntry[] = []
       const result: CampusResult = { notes, entries }
@@ -299,14 +304,21 @@ export class Campus {
           await part('网络学堂', async () => {
             const courses = await call('courses')
             if (courses.terms?.length) result.calendar = schoolWeek(from, combineTerms(courses.terms))
-            const all = rows(courses).filter((r) => r.summary?.pendingHomework !== 0)
-            if (all.length > 20) {
+            const list = rows(courses)
+            const candidates = list.filter((r) => r.summary?.pendingHomework !== 0)
+            const all = [...new Map(candidates.map((course) => [String(course.id), course])).values()]
+            const skipped = new Set(list.map((r) => String(r.id))).size - all.length
+            // Never more than two school requests in flight.
+            const limit = 100
+            result.courseScan = { candidates: all.length, checked: 0, skipped }
+            if (skipped || courses.complete === false) markIncomplete(result, '网络学堂')
+            if (all.length > limit) {
               markIncomplete(result, '网络学堂')
-              notes.push('待查课程过多，本次仅核对前 20 门。')
+              notes.push('待查课程超过 100 门。请用 courses 翻页并按 courseId 补查 homework。')
             }
             // Only read an already-authenticated course list in pairs. Settle
             // the pair before releasing the lock or reporting a fatal error.
-            for (let i = 0; i < Math.min(20, all.length); i += 2) {
+            for (let i = 0; i < Math.min(limit, all.length); i += 2) {
               const pair = all.slice(i, i + 2)
               const batch = await Promise.allSettled(pair.map(async (r) => call('pending', validId(r.id))))
               operationSignal.throwIfAborted()
@@ -316,14 +328,20 @@ export class Campus {
                   '课程「' + name + '」的作业',
                   async () => {
                     if (item.status === 'rejected') throw item.reason
-                    if (item.value.complete === false) markIncomplete(result, '网络学堂')
-                    return due(rows(item.value), name)
+                    const assignments = due(rows(item.value), name)
+                    if (
+                      item.value.complete === false ||
+                      assignments.some((a) => a.completion?.needsVerification)
+                    )
+                      markIncomplete(result, '网络学堂')
+                    else result.courseScan!.checked++
+                    return assignments
                   },
                   '网络学堂',
                 )
               }
             }
-            notes.push('网络学堂按课程待交数筛选，作业列表可能不完整。')
+            if (skipped) notes.push('网络学堂有 ' + skipped + ' 门课标注待交数为零，未逐门核实。')
             return []
           })
           if (request.rain) await part('雨课堂', () => external('rain', from, to))
@@ -337,8 +355,10 @@ export class Campus {
             .sort((a, b) => a.time.localeCompare(b.time))
           break
         }
-        case 'courses':
-          for (const course of rows(await call('courses')))
+        case 'courses': {
+          const data = await call('courses')
+          if (data.complete === false) markIncomplete(result, '网络学堂')
+          for (const course of rows(data))
             entries.push({
               kind: '学堂',
               title: text(course.name),
@@ -352,6 +372,7 @@ export class Campus {
               ),
             })
           break
+        }
         case 'homework':
         case 'notices':
         case 'files': {
@@ -476,8 +497,11 @@ export class Campus {
           if (request.newsId) {
             const selected = this.news.get(request.newsId)
             checkInput(selected, '资讯标识已失效，请重新查询 news 列表并使用返回的 newsId。')
-            const { body, bodyIssue, attachments, bodySource, bodyMethod } =
-              await call('newsDetail', selected.id, selected.title)
+            const { body, bodyIssue, attachments, bodySource, bodyMethod } = await call(
+              'newsDetail',
+              selected.id,
+              selected.title,
+            )
             entries.push({ ...selected.entry, body, bodyIssue, attachments, bodySource, bodyMethod })
             if (bodyIssue) markIncomplete(result, bodySource ?? '信息门户')
             break
@@ -579,8 +603,6 @@ export class Campus {
       }
       operationSignal.throwIfAborted()
       return result
-    } finally {
-      this.busy = false
-    }
+    })
   }
 }

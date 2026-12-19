@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Board } from './board.ts'
+import { discover, suggestedRecords } from './capabilities.ts'
 import { check, type Change, query } from './input.ts'
 import {
   findServices,
@@ -21,7 +22,7 @@ const guide = z.strictObject({
   items: z.array(z.strictObject({ ref: z.string().uuid() })).length(1),
 })
 type Grant = { ref: string; service: Service; expires: number; session: AbortSignal; claimed?: boolean }
-type Lookup = { keyword?: string; sync?: boolean; page?: number }
+type Lookup = { keyword?: string; sync?: boolean; page?: number; scope?: 'directory' }
 
 export class Directory {
   private latest = new WeakMap<object, Grant>()
@@ -38,10 +39,15 @@ export class Directory {
 
   async search(owner: object, request: Lookup, signal: AbortSignal) {
     const { sync = false, keyword, page = 1 } = request
+    signal.throwIfAborted()
+    if (request.scope === 'directory') {
+      check(keyword && !sync, '本地目录需要 keyword，不可联网同步。')
+      return discover(keyword, page)
+    }
     const list = await this.list(sync, signal)
     signal.throwIfAborted()
-    const source = sync ? 'INFO' : '常用'
     this.latest.delete(owner)
+    const source = sync ? 'INFO' : '常用'
     if (!keyword) {
       check(page === 1, '浏览分类时请省略 page，按分类名称传 keyword 可翻页。')
       return {
@@ -76,6 +82,11 @@ export class Directory {
       : undefined
     if (grant) this.latest.set(owner, grant)
     const records = matches.map(recordKey).filter(Boolean)
+    if (!sync && page === 1 && (!records.length || !records.includes(keyword))) {
+      const suggestions = suggestedRecords(keyword)
+      if (!records.length || suggestions[0] === keyword)
+        for (const key of suggestions) if (!records.includes(key)) records.push(key)
+    }
     return {
       source,
       total: entries.length,
@@ -90,17 +101,20 @@ export class Directory {
             native: nativePath(grant.service),
           }
         : {}),
-      hint: !matches.length
-        ? page > 1
-          ? '请从第 1 页查询。'
-          : sync
-            ? '换关键词试试。'
-            : '可用 sync:true 查本人目录。'
-        : records.length
-          ? '用 topic=records，keyword 选 records 数组中的全名。未核实不能视为空。'
-          : grant
-            ? '可点链接。仅导航，权限以官网为准。'
-            : '可点链接。要代开请按完整名称查询。',
+      hint:
+        !matches.length && records.length
+          ? '仅匹配到本地查询词，未读取个人数据。按需选择一项，含混先问。'
+          : !matches.length
+            ? page > 1
+              ? '请从第 1 页查询。'
+              : sync
+                ? '换关键词试试。'
+                : '可用 sync:true 查本人目录。'
+            : records.length
+              ? '用 topic=records，keyword 选 records 数组中的全名。未核实不能视为空。'
+              : grant
+                ? '可点链接。仅导航，权限以官网为准。'
+                : '可点链接。要代开请按完整名称查询。',
     }
   }
 

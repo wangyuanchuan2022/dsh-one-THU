@@ -3,7 +3,7 @@ import { applicationMenu, dashboard, follow } from './application-menu.ts'
 import { serviceList } from './directory.ts'
 import { check, UnverifiedList, ServiceVerification, ServiceClosed, ServicePermission } from './input.ts'
 import type { Portal } from './portal.ts'
-import { type RecordName, type Sheet } from './record-types.ts'
+import { entryNames, type RecordName, type Sheet } from './record-types.ts'
 import { infoTarget, infoTargets, isInfoName } from './info-catalog.ts'
 import { infoContent } from './info-content.ts'
 import { serviceRule, type ServiceRule } from './service-rules.ts'
@@ -17,24 +17,6 @@ const fixedFields: Partial<Record<RecordName, string>> = {
   SRT: '项目名称 课题名称 项目编号 项目类型 研究方向 实验室 仪器名称 设备名称 设备类型 所属单位 课程名称 培训名称 培训时间 开放时间 可用数量 资源类型 可用额度 是否通过 培训状态 认定状态 名额 剩余名额 学年学期 批次 项目状态 是否确认 导师审核情况 院系审核情况 教务处审核情况',
   门户待办:
     '事项名称 事项 待办事项 待办名称 标题 流程名称 业务名称 任务名称 发起时间 到达时间 接收时间 截止时间 办理期限',
-}
-export const entryNames: Partial<Record<RecordName, string>> = {
-  文素讲座: '文化素质课已听讲座',
-  文素学分: '文化素质课申请查询',
-  文素论文: '文化素质课论文查询',
-  小班辅导: '学习发展中心小班辅导预约',
-  工作坊: '学习发展中心工作坊预约',
-  咨询预约: '学习发展中心咨询预约与反馈',
-  阳光长跑: '阳光长跑成绩查询',
-  学费发票: '电子发票(票据)下载',
-  调宿申请: '国内学生住宿申请及调整',
-  门诊排班: '网上挂号',
-  毕业及学位申请: '毕业及学位申请（主修专业）',
-  学生申诉: '学生申诉申请材料提交',
-  在读证明进度: '定向生办理在读证明申请',
-  成绩单申请进度: '定向生办理成绩单、排名证明申请',
-  海外项目: '学生海外学习短期项目申请',
-  招聘信息: '就业信息(招聘信息)',
 }
 export function pageTarget(name: RecordName) {
   if (isInfoName(name)) return infoTarget(name)

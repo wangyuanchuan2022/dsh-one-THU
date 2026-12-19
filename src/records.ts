@@ -2,19 +2,18 @@ import { checkInput, day, clockSchema, message, UnverifiedList } from './input.t
 import { progress, termPlan, personalProgram, transcript, checkProgramAccess } from './curriculum.ts'
 import { countdown, discussions, dormSpace, exams, fitness, homework } from './study-records.ts'
 import { catalog, publicJobs } from './catalog.ts'
-import { entryNames, readService } from './record-pages.ts'
+import { readService } from './record-pages.ts'
+import { recordRegistry, resolveRecord } from './capabilities.ts'
+export { resolveRecord } from './capabilities.ts'
 import { infoGroups } from './info-catalog.ts'
 import { publicRecord } from './public-records.ts'
 import { markIncomplete, semester } from './shared.ts'
 import {
   coreGroups,
-  recordNames,
-  recordAliases,
   publicViews,
   dateColumns,
   datedRecords,
   usesServicePage,
-  requiresCourse,
   type Sheet,
   type RecordName,
   type RecordRequest,
@@ -130,35 +129,22 @@ async function readSheet(
       return readService(portal, name, signal, name === '课程库信息' ? q.filter : undefined)
   }
 }
-export function resolveRecord(keyword: string): RecordName {
-  checkInput(keyword !== '汇款认领', '同名事项请选择「科研·汇款认领」或「财务·汇款认领」。')
-  const name = Object.hasOwn(recordAliases, keyword)
-    ? recordAliases[keyword]
-    : recordNames.find((n) => n === keyword || entryNames[n] === keyword)
-  checkInput(name, '未识别查询项目，请用 records 省略 keyword 查看可用项目。')
-  return name
-}
 export function validateRecord(q: RecordRequest) {
   const name = resolveRecord(q.keyword)
+  const spec = recordRegistry.get(name)!
   checkInput(
-    requiresCourse(name) ? !!q.courseId : !q.courseId,
-    requiresCourse(name) ? '缺少 courseId，请先用 courses 获取课程。' : '此查询不使用 courseId。',
+    spec.course ? !!q.courseId : !q.courseId,
+    spec.course ? '缺少 courseId，请先用 courses 获取课程。' : '此查询不使用 courseId。',
   )
-  checkInput(name !== '馆藏检索' || q.filter, '馆藏检索需要 filter，如“线性代数”。')
+  checkInput(!spec.filter || q.filter, '馆藏检索需要 filter，如“线性代数”。')
+  checkInput(q.sync === undefined || spec.sync, '只有提供公开与校内两种来源的项目可指定 sync。')
   checkInput(
-    q.sync === undefined || Object.hasOwn(publicViews, name),
-    '只有提供公开与校内两种来源的项目可指定 sync。',
-  )
-  checkInput(
-    q.refresh === undefined || (!q.sync && (name === '招聘信息' || Object.hasOwn(publicViews, name))),
+    q.refresh === undefined || (!q.sync && (name === '招聘信息' || spec.sync)),
     'refresh 仅用于公开清单，不能与校内查询混用。',
   )
   checkInput(!q.date || !q.semester, 'date 与 semester 二选一。')
-  checkInput(
-    !q.date || datedRecords.includes(name),
-    '此事项不支持 date。只有需要整份结果时才去掉 date，不能据此断言当日情况。',
-  )
-  checkInput(!q.semester || name === '学期计划' || name === '考试安排', 'semester 仅用于学期计划和考试安排。')
+  checkInput(!q.date || spec.date, '此事项不支持 date。只有需要整份结果时才去掉 date，不能据此断言当日情况。')
+  checkInput(!q.semester || spec.semester, 'semester 仅用于学期计划和考试安排。')
   return name
 }
 export function pageSheet(
@@ -206,6 +192,14 @@ export function pageSheet(
   const limit = name === '作业详情' ? 1200 : 160
   const cut = (value: string) => (value.length > limit ? value.slice(0, limit) + '…' : value)
   const visible = rows.slice(start, start + size)
+  if (visible.some((row) => row.some((value) => value.length > limit))) {
+    sheet = {
+      ...sheet,
+      incompleteSources: [...(sheet.incompleteSources ?? [])],
+      note: sheet.note + '部分单元格已截断，请核对校方原文。',
+    }
+    markIncomplete(sheet, name)
+  }
   const ids = sheet.rowIds
   return {
     ...sheet,
@@ -319,7 +313,7 @@ export const recordIndex = {
     Object.entries(infoGroups).map(([group, names]) => [group.slice(7), names.length]),
   ),
   hint:
-    'keyword 选一项，filter 筛选，page 翻页。info 补充事项用 services 按分类或名称找 records 查询词。仅下方 date 列表中的事项支持日期。作业详情/课程讨论需 courseId。' +
+    'keyword 选一项，filter 筛选，page 翻页。补充事项用 services 加 scope=directory、keyword 找查询词。仅下方 date 列表中的事项支持日期。作业详情/课程讨论需 courseId。' +
     Object.keys(publicViews).join('、') +
     '默认公开资料，sync=true 查校内列表。校内字段以当前页为限，未核实不等于无记录。',
   date: datedRecords,

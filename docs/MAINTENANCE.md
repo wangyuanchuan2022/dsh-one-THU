@@ -125,6 +125,7 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 | 测试 | 覆盖 | 隔离方式 |
 | --- | --- | --- |
 | `tests/standalone.test.mjs` | 构建产物、运行依赖、统一登录提示与参数白名单 | 离线，无登录态 |
+| `tests/query-integrity.test.mjs` | 逐个核对所有规范事项、只查目录、汇款拒绝与会话切换、并发取消、学堂上限、分馆缺项和跨页尾项 | 离线，无登录态 |
 | `tests/webvpn.test.mjs` | WebVPN 封装地址还原、认证后的 INFO 状态识别、封装页内读取与门户目录 | 离线 Chrome 与合成响应 |
 | `tests/handoff.test.mjs` | 门户登录标记、补充验证、异步余额、座位重连上限、研讨间部分失败、体育网页只读查询 | 离线 Chrome 和合成响应 |
 | `tests/sports.test.mjs` | 已展开菜单、多馆、游泳、跨日期、回查余量、已满、停用日期、网页受限、迟到响应、拒绝与重复取消 | 无头 Chrome 的离线单页应用和合成订单 |

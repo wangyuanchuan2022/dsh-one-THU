@@ -17,6 +17,7 @@ import {
 import { check, checkInput, mutation, query, message, type Change, type Query } from './input.ts'
 
 import { RatingsReader } from './ratings.ts'
+import { ReadQueue } from './read-queue.ts'
 import { week, scheduleWarnings, type Schedule } from './week.ts'
 
 type Owner = object
@@ -56,23 +57,38 @@ function chatPage(
         total: options.length,
         summary,
         additional: additional.length ? additional : undefined,
-        hint: others.length > additional.length ? '其他项目仅列前25条，请缩小范围。' : undefined,
+        ...(others.length > additional.length
+          ? {
+              hint: '其他项目仅列前25条，请去掉summaryOnly翻页。',
+              incompleteSources: [...new Set([...(rest.incompleteSources ?? []), titles.sport])],
+            }
+          : {}),
       },
       visible: [],
     }
   }
   const total = options.length
-  const offset = grids ? (page - 1) * 25 : 0
+  // Course search is already paged upstream. Never slice its second page twice.
+  const remote = request.area === 'course' && request.action === 'search'
+  const offset = remote ? 0 : (page - 1) * 25
+  checkInput(!offset || offset < total, '查询页码超出范围，请从第 1 页重新查询。')
+  const pages = remote ? rest.pages : Math.ceil(total / 25)
   const result = {
     ...rest,
     total,
-    ...(grids ? { date, page, pages: Math.ceil(total / 25), summary } : {}),
+    ...(grids ? { date, summary } : {}),
+    ...(grids || (pages && pages > 1) ? { page, pages } : {}),
+    ...(remote && total > 25
+      ? { incompleteSources: [...new Set([...(rest.incompleteSources ?? []), titles.course])] }
+      : {}),
     hint:
       total <= 25
         ? undefined
-        : grids
-          ? '每页25条，用page翻页或court+start精查。'
-          : '只显示前 25 条，请缩小关键词或在面板查看完整结果。',
+        : remote
+          ? '校方本页超过25条，请缩小检索范围。'
+          : grids
+            ? '每页25条，用page翻页或court+start精查。'
+            : '每页25条，按nextPage续查。',
   }
   return { result, visible: options.slice(offset, offset + 25) }
 }
@@ -120,6 +136,7 @@ export class Board {
   private readonly refs = new Map<string, Target>()
   private readonly waiting = new Map<string, Plan>()
   private readonly busy = new Set<Area>()
+  private readonly reads = new Map<Area, ReadQueue>()
   private schedules = new WeakMap<Owner, Schedule>()
   private readonly abort = new AbortController()
   constructor(
@@ -174,7 +191,13 @@ export class Board {
     }
   }
   withCourseRead<T>(signal: AbortSignal, read: (signal: AbortSignal) => Promise<T>) {
-    return this.locked('course', signal, read)
+    return this.queuedRead('course', signal, read)
+  }
+  private queuedRead<T>(area: Area, signal: AbortSignal, read: (signal: AbortSignal) => Promise<T>) {
+    const queue = this.reads.get(area) ?? new ReadQueue()
+    this.reads.set(area, queue)
+    const current = this.sessionSignal(signal)
+    return queue.run(current, () => this.locked(area, current, read))
   }
   async read(
     owner: Owner,
@@ -238,7 +261,8 @@ export class Board {
       operationSignal.throwIfAborted()
       return status
     }
-    return this.locked(request.area, signal, async (operationSignal) => {
+    const run = view === 'panel' ? this.locked.bind(this) : this.queuedRead.bind(this)
+    return run(request.area, signal, async (operationSignal) => {
       if (request.action === 'ratings')
         return this.ratings.query(this.courses, request, operationSignal, owner)
       let options: Option[] | undefined, rest: Result
@@ -300,8 +324,7 @@ export class Board {
       const rows = visible.map((option) => {
         const ref = randomUUID(),
           row = { ...option.row, ref }
-        if (request.date && row.start && row.end)
-          row.interval = interval(request.date, row.start, row.end)
+        if (request.date && row.start && row.end) row.interval = interval(request.date, row.start, row.end)
         if (row.actions.length)
           this.refs.set(ref, { owner, request, option: { ...option, row: { ...row } }, expires })
         if (request.area !== 'course' && request.action === 'search' && !(view === 'chat' && row.court)) {
