@@ -1,5 +1,6 @@
 import { emailPrompt } from './handoff.ts'
 import { quality } from './facts.ts'
+import type { SeatBatch } from './seat-reader.ts'
 import { VenueAccess } from './venues.ts'
 import type { Portal } from './portal.ts'
 import { z } from 'zod'
@@ -530,14 +531,14 @@ export class Reservations {
   constructor(portal: Portal) {
     this.access = new VenueAccess(portal)
   }
-  async query(request: Query, signal: AbortSignal, snapshot = false): Promise<Search> {
+  async query(request: Query, signal: AbortSignal, snapshot = false, batch?: SeatBatch): Promise<Search> {
     check(request.area !== 'course', '请选择场馆。')
     if (request.action === 'search') {
       const date = day.parse(request.date)
       checkInput(date >= beijing(), '不能查询过去的日期。')
       if (request.area === 'seat') checkInput(date <= beijing(1), '自习座位仅支持今天和明天。')
     }
-    return project(request, await this.access.read(request, signal, snapshot))
+    return project(request, await this.access.read(request, signal, snapshot, batch))
   }
   async change(
     request: Query,

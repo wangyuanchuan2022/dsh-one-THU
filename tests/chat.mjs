@@ -27,6 +27,7 @@ export async function chatFixture(
 ) {
   // Only the extracted copy uses offline school responses. Never touch the workstation's login.
   const now = new Date(Date.now() + 8 * 3600000)
+  const expandSeats = recording && process.argv.includes('--seat-expand')
   const tomorrow = recording || now.getUTCHours() >= 19
   const day = new Date(+now + (tomorrow ? 86400000 : 0)).toISOString().slice(0, 10)
   const chrome = pingpong
@@ -48,7 +49,7 @@ VenueAccess.prototype.read=async function(q){
   Portal.prototype.text=previousText
   Portal.prototype.json=previousJson
  }
- if(q.area==='seat')return {libraries:[{name:'样例馆',floors:[{name:'三层',sections:[{name:'B 阅览区',available:140,total:140,segment:1,valid:true,id:1}]}]}]}
+ if(q.area==='seat')return {libraries:[{name:'样例馆',floors:[{name:'三层',sections:Array.from({length:${expandSeats ? 6 : 1}},(_,i)=>({name:i?'阅览区'+i:'B 阅览区',available:140-i,total:140,segment:1,valid:true,id:i+1}))}]}]}
  if(q.area==='sport'){
   return {available:[{sceneName:'北体乒乓球',sceneUuid:'test',date:q.date,court:'乒16',beginTime:'17:00',endTime:'19:00'}]}
  }
@@ -278,8 +279,23 @@ Portal.prototype.json=async function(site,path,signal,options={}){
                 limit: 2,
                 date,
               }
+        } else if (expandSeats && results.length === 2) {
+          const plan = toolText(results[1])
+          assert.equal(plan.status, 'partial')
+          assert.equal(plan.seats[0].areas.length, 5)
+          name = 'one_thu_search'
+          input = plan.seats[0].expand
+          assert.ok(input.seatSnapshot)
         } else {
           const room = JSON.stringify(results[0].content)
+          const planWire = JSON.stringify(results[1].content)
+          if (expandSeats) {
+            const detail = toolText(results[2])
+            assert.equal(detail.cached, true)
+            assert.equal(detail.observedAt, toolText(results[1]).seats[0].observedAt)
+            assert.equal(detail.rows.length, 6)
+            assert.ok(detail.rows.every((r) => !r.ref && !r.actions.length))
+          }
           const [lesson] = toolText(results[1]).agenda.entries
           assert.equal(lesson.sourceId, undefined)
           assert.equal(lesson.identity.basis, 'courseOnly')
@@ -288,8 +304,8 @@ Portal.prototype.json=async function(site,path,signal,options={}){
           assert.match(lesson.sourceHash, /^[a-f0-9]{64}$/)
           assert.doesNotMatch(JSON.stringify(lesson), /private-course|not-a-lesson/)
           const ok =
-            results.length === 2 &&
-            results.every((r) => toolText(r).status === 'ok') &&
+            results.length === (expandSeats ? 3 : 2) &&
+            results.every((r, i) => toolText(r).status === (expandSeats && i === 1 ? 'partial' : 'ok')) &&
             !/样例间[01]|13:00/.test(room) &&
             ['样例间2', '15:00', '16:30', 'minPeople', 'maxPeople'].every((k) => room.includes(k)) &&
             [
@@ -303,12 +319,12 @@ Portal.prototype.json=async function(site,path,signal,options={}){
               '整场',
               '14:00–15:15',
               'scheduleConflict',
-            ].every((k) => result.includes(k)) &&
-            !/is_error.*true|请核对参数|未能核对/.test(result)
+            ].every((k) => planWire.includes(k)) &&
+            !/is_error.*true|请核对参数|未能核对/.test(planWire)
           text = ok ? '录屏场景工具结果已核对' : '录屏场景测试失败'
           if (!ok) console.log('Offline recording test', room.slice(0, 300), result.slice(0, 750))
           await writeFile(
-            '.smoke/recording-wire.json',
+            expandSeats ? '.smoke/seat-expand-wire.json' : '.smoke/recording-wire.json',
             JSON.stringify(
               results.map((r) => r.content),
               null,
@@ -526,19 +542,19 @@ Portal.prototype.json=async function(site,path,signal,options={}){
       }
       if (recording) {
         await input.fill(
-          '只查询。明天14至17点两人讨论一小时，最多两个房间。另查课表、待交、北馆和西馆余座与北体乒乓球整场。',
+          '只查询。明天14至17点两人讨论一小时，最多两个房间。另查课表、待交、北馆和西馆余座与北体乒乓球整场。' +
+            (expandSeats ? '请把北馆的原快照全部展开。' : ''),
         )
         await input.press('Enter')
         const reply = page.getByText(/录屏场景工具结果已核对|录屏场景测试失败/).first()
         await reply.waitFor({ timeout: 60000 })
         assert.match(await reply.innerText(), /已核对/)
         await showCompletedCalls()
-        for (const label of ['one_thu_search space/search', 'one_thu_campus plan'])
-          await summaries
-            .filter({ hasText: '清华校园 · ' + label + ' · 已返回' })
-            .first()
-            .waitFor()
-        assert.equal(await summaries.count(), 2)
+        const expected = ['one_thu_search space/search · 已返回', 'one_thu_campus plan · ' + (expandSeats ? '部分结果' : '已返回')]
+        if (expandSeats) expected.push('one_thu_search seat/search · 已返回')
+        for (const label of expected)
+          await summaries.filter({ hasText: '清华校园 · ' + label }).first().waitFor()
+        assert.equal(await summaries.count(), expected.length)
         assert.equal(
           new Set(await summaries.evaluateAll((rows) => rows.map((row) => getComputedStyle(row).color))).size,
           1,

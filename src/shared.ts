@@ -164,6 +164,7 @@ export type SportPeriod = {
   scheduleConflict?: boolean
 }
 export type Result = Coverage & {
+  seatSnapshot?: string
   refExpiresAt?: string
   summary?: { venue: string; mode?: string; courtCount: number; times: SportPeriod[] }[]
   date?: string

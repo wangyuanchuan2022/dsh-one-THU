@@ -16,9 +16,21 @@ import {
   type SportGrid,
   type SportPeriod,
 } from './shared.ts'
-import { check, checkAction, checkInput, mutation, query, message, type Change, type Query } from './input.ts'
+import {
+  check,
+  checkAction,
+  checkInput,
+  LoginRequired,
+  mutation,
+  query,
+  message,
+  type Change,
+  type Query,
+} from './input.ts'
 
 import { RatingsReader } from './ratings.ts'
+import type { SeatBatch } from './seat-reader.ts'
+import { SeatSnapshots } from './seat-snapshots.ts'
 import { ReadQueue } from './read-queue.ts'
 import { week, scheduleWarnings, type Schedule } from './week.ts'
 
@@ -134,6 +146,7 @@ function courtSummary(
 
 export class Board {
   private ratings = new RatingsReader()
+  private seatSnapshots = new SeatSnapshots()
   private nextRefExpiry = Infinity
   private readonly refs = new Map<string, Target>()
   private readonly waiting = new Map<string, Plan>()
@@ -147,6 +160,7 @@ export class Board {
   ) {}
   private session = new AbortController()
   invalidate() {
+    this.seatSnapshots = new SeatSnapshots()
     this.ratings = new RatingsReader()
     this.session.abort()
     this.session = new AbortController()
@@ -201,6 +215,41 @@ export class Board {
     const current = this.sessionSignal(signal)
     return queue.run(current, () => this.locked(area, current, read))
   }
+  // Keep the whole group under one seat lock, including CAS renewal and cancellation.
+  async seatPlan(owner: Owner, date: string, libraries: string[], signal: AbortSignal) {
+    const start = performance.now()
+    return this.queuedRead('seat', signal, async (operationSignal) => {
+      const batch: SeatBatch = {}
+      const load = async (library: string) => {
+        try {
+          operationSignal.throwIfAborted()
+          const request = query.parse({ area: 'seat', action: 'search', date, library })
+          const { options = [], ...rest } = await this.venues.query(request, operationSignal, true, batch)
+          operationSignal.throwIfAborted()
+          const snapshot = this.seatSnapshot(owner, library, rest, options)
+          return { snapshot, elapsed: Math.round(performance.now() - start) }
+        } catch (error) {
+          return { error, elapsed: Math.round(performance.now() - start) }
+        }
+      }
+      const pending: ReturnType<typeof load>[] = []
+      for (const library of libraries) {
+        const next = load(library)
+        pending.push(next)
+        // An adapter without a shared GET scheduler must keep exclusive use
+        // of the tab until its read (including any renewal) has finished.
+        if (!batch.reader) {
+          const result = await next
+          if (result.error instanceof LoginRequired) throw result.error
+        }
+      }
+      return Promise.all(pending)
+    })
+  }
+  private seatSnapshot(owner: Owner, library: string, rest: Result, options: Option[]) {
+    const data = { ...rest, rows: options.map(({ row }) => ({ ...row, ref: '', actions: [] })) }
+    return { ...data, seatSnapshot: this.seatSnapshots.remember(owner, library, data) }
+  }
   async read(
     owner: Owner,
     input: unknown,
@@ -208,6 +257,11 @@ export class Board {
     view: 'panel' | 'chat' | 'snapshot' = 'panel',
   ): Promise<Result> {
     const request = query.parse(input)
+    if (request.seatSnapshot) {
+      this.sessionSignal(signal).throwIfAborted()
+      checkInput(view === 'chat', '仅对话中可展开原座位快照。')
+      return this.seatSnapshots.page(owner, request)
+    }
     checkInput(
       (!request.courseCode && !request.section) || request.action === 'ratings',
       'courseCode 与 section 仅适用于课程评分。',
@@ -318,6 +372,8 @@ export class Board {
         // The combined plan already has the dated agenda. Never carry over a regular weekly timetable.
         if (request.area === 'sport' && request.action === 'search')
           return chatPage(options, rest, request).result
+        if (request.area === 'seat' && request.action === 'search' && request.library)
+          return this.seatSnapshot(owner, request.library, rest, options)
         return { ...rest, rows: options.map((item) => ({ ...item.row, ref: '', actions: [] })) }
       }
       const warningFor = scheduleWarnings(this.schedules.get(owner), request.date)

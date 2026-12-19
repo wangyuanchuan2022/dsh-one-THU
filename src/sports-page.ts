@@ -16,7 +16,18 @@ const same = (page: Page) => new URL(page.url()).origin === new URL(home).origin
 const onDay = (value: unknown, date: string) => String(value).replaceAll('-', '') === date.replaceAll('-', '')
 type Data = Record<string, any>
 export type VenueTiming = (
-  stage: '体育接口' | '体育网页菜单' | '体育网页场次' | '体育网页记录' | '研讨间接口' | '体育页面准备' | '研讨间页面准备',
+  stage:
+    | '座位页面准备'
+    | '座位目录'
+    | '座位楼层'
+    | '座位重新连接'
+    | '体育接口'
+    | '体育网页菜单'
+    | '体育网页场次'
+    | '体育网页记录'
+    | '研讨间接口'
+    | '体育页面准备'
+    | '研讨间页面准备',
   outcome: '已返回' | '部分失败' | '失败' | '转校方网页' | '已就绪',
   started: number,
 ) => void

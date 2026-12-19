@@ -1,3 +1,4 @@
+import { SeatReader, type SeatBatch } from './seat-reader.ts'
 import { load } from 'cheerio/slim'
 import { z } from 'zod'
 import {
@@ -249,82 +250,34 @@ export class VenueAccess {
       )
     return { rooms, failed, needsEmail: await this.portal.spaceNeedsEmail?.() }
   }
-  private async seats(request: Query, signal: AbortSignal, snapshot: boolean) {
+  private async seats(request: Query, signal: AbortSignal, snapshot: boolean, batch: SeatBatch = {}) {
     const selected = request.library ?? '35'
-    let refreshed = false
-    const get = async (path: string) => {
-      signal.throwIfAborted()
-      const result = await this.portal.json('seat', '/api.php/v3areas/' + path, signal)
-      if (!refreshed && result?.status === 0 && /登录.*(超时|过期|失效)/.test(result.msg)) return undefined
-      check(result?.status === 1, '无法加载图书馆楼层。')
-      return recordsSchema.parse(result.data?.list?.childArea)
-    }
-    // Every floor shares the same page. Drain outstanding reads before a CAS
-    // navigation or failure, then replay only explicitly expired GETs once.
-    let missingFloors = 0
-    const areas = async (paths: string[], allowPartial = false) => {
-      const values: Data[][] = []
-      let pending = paths.map((_, index) => index)
-      while (pending.length) {
-        const results = await Promise.allSettled(pending.map((index) => get(paths[index])))
-        signal.throwIfAborted()
-        const expired: number[] = []
-        for (const [index, result] of results.entries()) {
-          if (result.status === 'rejected') {
-            // A plan is read-only. A standalone query can issue booking references and must remain strict.
-            if (
-              !allowPartial ||
-              result.reason instanceof ServiceVerification ||
-              result.reason instanceof LoginRequired
-            )
-              throw result.reason
-            missingFloors++
-            continue
-          }
-          if (result.value === undefined) expired.push(pending[index])
-          else values[pending[index]] = result.value
-        }
-        if (expired.length) {
-          refreshed = true
-          await this.portal.reconnectSeat(signal)
-        }
-        pending = expired
-      }
-      return values
-    }
-    const [directory] = await areas([selected])
+    const reader = (batch.reader ??= new SeatReader(this.portal, signal, snapshot))
+    const directory = await reader.get(selected)
     const enabled = directory.filter((floor) => floor.type === 0 && floor.isValid)
-    const floors = []
-    const batchSize = 3
-    for (let offset = 0; offset < enabled.length; offset += batchSize) {
-      const batch = enabled.slice(offset, offset + batchSize)
-      const listings = await areas(
-        batch.map((floor) => key(floor.id) + '/date/' + request.date),
-        snapshot,
-      )
-      for (const [index, floor] of batch.entries()) {
-        if (!listings[index]) continue
-        const sections = []
-        for (const seat of listings[index]) {
-          if (seat.type !== 1) continue
-          const period = seat.area_times?.data?.list?.[0]
-          sections.push({
-            name: seat.name,
-            id: seat.id,
-            valid: seat.isValid === 1,
-            total: seat.TotalCount,
-            available:
-              /^\d+$/.test(String(seat.TotalCount)) && /^\d+$/.test(String(seat.UnavailableSpace))
-                ? seat.TotalCount - seat.UnavailableSpace
-                : undefined,
-            segment: period?.id,
-            from: period?.startTime,
-            to: period?.endTime,
-          })
-        }
-        floors.push({ name: floor.name, sections })
+    const paths = enabled.map((floor) => key(floor.id) + '/date/' + request.date)
+    const floors = await reader.floors(paths, (listing, index) => {
+      const sections = []
+      for (const seat of listing) {
+        if (seat.type !== 1) continue
+        const period = seat.area_times?.data?.list?.[0]
+        sections.push({
+          name: seat.name,
+          id: seat.id,
+          valid: seat.isValid === 1,
+          total: seat.TotalCount,
+          available:
+            /^\d+$/.test(String(seat.TotalCount)) && /^\d+$/.test(String(seat.UnavailableSpace))
+              ? seat.TotalCount - seat.UnavailableSpace
+              : undefined,
+          segment: period?.id,
+          from: period?.startTime,
+          to: period?.endTime,
+        })
       }
-    }
+      return { name: enabled[index].name, sections }
+    })
+    const missingFloors = enabled.length - floors.length
     check(!missingFloors || floors.length, '该馆所有楼层均未返回可核对的余量，请稍后重新查询。')
     return {
       partial: missingFloors > 0,
@@ -490,8 +443,9 @@ export class VenueAccess {
     )
     return { available, lottery, errors, partial: scenes.length > 10 }
   }
-  async read(request: Query, signal: AbortSignal, snapshot = false) {
-    if (request.area === 'seat' && request.action === 'search') return this.seats(request, signal, snapshot)
+  async read(request: Query, signal: AbortSignal, snapshot = false, batch?: SeatBatch) {
+    if (request.area === 'seat' && request.action === 'search')
+      return this.seats(request, signal, snapshot, batch)
     // Once this tab requires the official UI, avoid repeatedly issuing a
     // rejected direct read. The next tab/session negotiates independently.
     if (request.action === 'catalog') return this.portal.readSports(request, signal, false)

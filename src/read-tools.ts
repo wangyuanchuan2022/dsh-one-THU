@@ -405,12 +405,19 @@ export async function dayPlan(
   // libraries renew a shared page. Drain both branches before releasing the plan.
   async function readSeats() {
     const seats = []
-    for (const library of new Set(q.libraries)) {
+    const libraries = [...new Set(q.libraries)]
+    const reads = await part('seat', () => board.seatPlan(owner, date, libraries, signal))
+    for (const [index, library] of libraries.entries()) {
       const name = branchLabel(library)
-      const snapshot = await part('seat/' + library, () =>
-        board.read(owner, { area: 'seat', action: 'search', date, library }, signal, 'snapshot'),
-      )
+      const key = 'seat/' + library
+      const item = reads?.[index]
+      if (item) elapsedMs[key] = item.elapsed
+      const snapshot = item?.snapshot
       if (!snapshot) {
+        if (item) {
+          if (item.error instanceof LoginRequired) throw item.error
+          failures.push(key + ' · ' + readMessage(item.error))
+        }
         incomplete.add(name)
         continue
       }
@@ -422,7 +429,9 @@ export async function dayPlan(
       seats.push({
         library: name,
         total: rows.length,
-        ...(rows.length > 5 ? { expand: { area: 'seat', action: 'search', date, library } } : {}),
+        ...(rows.length > 5
+          ? { expand: { area: 'seat', action: 'search', date, library, seatSnapshot: snapshot.seatSnapshot } }
+          : {}),
         observedAt: snapshot.observedAt,
         areas: rows.slice(0, 5).map((r) => ({
           floor: r.floor,

@@ -75,7 +75,9 @@ node --test --test-concurrency=1 tests/records.test.mjs tests/recovery.test.mjs 
 ## 电费验证与座位查询
 
 - 在隔离资料中执行 `node --test --test-name-pattern="dorm " tests/profile.test.mjs`，设置 `ONE_THU_WINDOW_TEST=1` 可观察真实 Chrome 前后台切换。测试拦截校方请求，无需登录。覆盖校方表单、自动跳回、接口重定向、503 和并发操作。面板联动由 `npm run smoke` 验证。
-- `tests/venues.test.mjs` 覆盖并发上限、乱序完成、部分楼层过期、普通错误与批次结束。模拟基准使用离线 Chrome，分馆及每层接口各延迟 50 毫秒，使用同一授权会话，每组预热一次再计三次中位数。1、3、6、9 个楼层的查询耗时分别从 121、245、431、615 毫秒变为 122、123、185、244 毫秒。实际校方耗时受校园网络和会话状态影响，以上数值不含冷启动与人工验证时间。
+- `npm run benchmark:seats` 使用无头 Chrome 和离线响应测量两个馆的综合规划、原快照展开与单馆重新查询。核对请求数、内容、峰值并发、结果字节及 Node 内存。方法和限制见[座位性能记录](VENUE-PERFORMANCE.md#图书馆余座读取)。
+- 面板耗时记录中，座位页面准备至少 250 毫秒时单列，目录和楼层至少 500 毫秒或失败时单列。每次座位重新连接单独记录。目录和楼层包含页面准备，时间有重叠。只记阶段、结果和耗时，不记具体分区或请求地址。
+- 早期 `tests/venues.test.mjs` 覆盖并发上限、乱序完成、部分楼层过期、普通错误与批次结束。模拟基准使用离线 Chrome，分馆及每层接口各延迟 50 毫秒，使用同一授权会话，每组预热一次再计三次中位数。1、3、6、9 个楼层的查询耗时分别从 121、245、431、615 毫秒变为 122、123、185、244 毫秒。实际校方耗时受校园网络和会话状态影响，以上数值不含冷启动与人工验证时间。
 
 ## 后台会话与课程评分
 
@@ -104,6 +106,7 @@ npm run smoke
 npm run chat
 npm run chat:sport
 npm run chat:pingpong
+npm run chat:seats
 npm run chat:news
 npm run chat:quality
 node tests/smoke.mjs --chat --directory
@@ -151,6 +154,7 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 | `--chat --directory`、`--chat --recording` | 对话参数纠错与导航拒绝、综合查询回放 | 打包副本、真实 DSH Web 与回环模型 |
 | `npm run smoke` | 原样解包、真实 DSH Web 冷启动、工具目录、所有者路由、八个栏目、窄屏、主题、退出确认 | 仓库内临时 Web Profile。先验证实际未连接状态，再模拟面板操作与回执 |
 | `npm run chat` | 真实 DSH 对话、工具调用、删除审批卡和拒绝结果 | 使用回环模型和临时解包副本中的离线草稿，禁止向校方写入 |
+| `npm run chat:seats` | 在 DSH 对话中按规划返回的 `expand` 展开北馆快照，核对同一时间、分区数、只读状态和折叠回执 | 隔离 DSH Web、真实 Chrome、回环模型与模拟校方数据 |
 | `npm run chat:sport` | DSH 对话中查询体育预约，触发取消审批后拒绝，核对最终结果 | 回环模型与模拟订单，禁止访问真实场馆 |
 | `npm run chat:news` | 资讯列表不带正文，按来源选中同名文章后核对模型收到的正文。面板可展开、收起并保留相邻条目 | 真实 DSH Web、隔离 Chrome、回环模型与模拟门户 |
 | `node --test tests/news-links.test.mjs` | INFO 首跳范围、匿名读取、错篇拒读、附件与隐藏内容、中文 OCR 和失败提示 | 模拟门户、离线 Chrome 和合成图片。Windows 配好简体中文 OCR 与可选依赖 `koffi` 后设置环境变量 `ONE_THU_TEST_OCR=1` 强制验收识别结果 |

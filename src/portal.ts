@@ -1204,8 +1204,11 @@ export class Portal {
     check(path.startsWith('/') && !path.startsWith('//') && !path.includes('\\'), '无效的校园地址。')
     const started = performance.now()
     const page = await this.tab(site, signal, opts.body || opts.form ? 'open' : 'read')
-    if ((site === 'sport' || site === 'space') && performance.now() - started >= 250)
-      this.onVenueStep?.(site === 'sport' ? '体育页面准备' : '研讨间页面准备', '已就绪', started)
+    if (performance.now() - started >= 250) {
+      if (site === 'seat') this.onVenueStep?.('座位页面准备','已就绪', started)
+      if (site === 'sport' || site === 'space')
+        this.onVenueStep?.(site === 'sport' ? '体育页面准备' : '研讨间页面准备', '已就绪', started)
+    }
     const current = logicalUrl(new URL(page.url()))
     const origin = current.origin
     check(matches(site, current) && new URL(path, origin).origin === origin, '无效的校园地址。')
