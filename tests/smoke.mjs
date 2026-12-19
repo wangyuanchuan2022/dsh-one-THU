@@ -568,6 +568,9 @@ try {
           if (params.newsId) {
             assert.equal(params.newsId, item.newsId)
             item.body = '周四晚七点，面向全校本科生。'
+            item.bodyMethod = 'ocr'
+            item.bodySource = '我们的家园'
+            item.bodyIssue = '本机图片识别，请核对时间。'
             item.attachments = ['讲座日程.pdf']
           }
           const entries = params.newsId ? [item] : [item, { kind: '新闻', title: '其他资讯' }]
@@ -982,6 +985,8 @@ try {
     await button('查看正文').click()
     await page.getByText('周四晚七点，面向全校本科生。').waitFor()
     await page.getByText('附件 · 讲座日程.pdf').waitFor()
+    await page.getByText('我们的家园 · 本机图片识别', { exact: true }).waitFor()
+    await page.getByText('本机图片识别，请核对时间。', { exact: true }).waitFor()
     await page.getByText('其他资讯', { exact: true }).waitFor()
     await page.getByText('资讯正文', { exact: true }).click()
     await page.getByText('周四晚七点，面向全校本科生。').waitFor({ state: 'hidden' })

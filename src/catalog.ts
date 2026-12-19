@@ -8,13 +8,23 @@ const origin = 'https://discover.lib.tsinghua.edu.cn'
 const recruitment = 'https://career.cic.tsinghua.edu.cn/xsglxt/f/jyxt/anony/xxfb'
 
 // Only fixed public pages are passed here. Search terms never leave the process.
-export async function publicPage(url: string, signal: AbortSignal, source: string, encoding = 'utf-8') {
+export async function publicHtml(
+  url: string,
+  signal: AbortSignal,
+  source: string,
+  encoding: string,
+  requireHtml = false,
+) {
   const response = await fetch(url, {
     credentials: 'omit',
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   })
-  check(response.ok, source + '暂不可用，请稍后重查。')
+  const valid = response.ok && (!requireHtml ||
+    (/^text\/html(?:;|$)/i.test(response.headers.get('content-type') ?? '') &&
+      !response.headers.has('content-disposition')))
+  if (!valid) await response.body?.cancel()
+  check(valid, source + '暂不可用，请稍后重查。')
   const chunks: Buffer[] = []
   let size = 0
   for await (const bytes of response.body ?? []) {
@@ -23,7 +33,11 @@ export async function publicPage(url: string, signal: AbortSignal, source: strin
     chunks.push(Buffer.from(bytes))
   }
   signal.throwIfAborted()
-  const $ = load(new TextDecoder(encoding, { fatal: true }).decode(Buffer.concat(chunks)))
+  return new TextDecoder(encoding, { fatal: true }).decode(Buffer.concat(chunks))
+}
+
+export async function publicPage(url: string, signal: AbortSignal, source: string, encoding = 'utf-8') {
+  const $ = load(await publicHtml(url, signal, source, encoding))
   $('script,style,form,[hidden],input,button,textarea,select,[aria-hidden=true]').remove()
   return $
 }

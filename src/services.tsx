@@ -363,11 +363,13 @@ export function Services({ mode, active, connected, load }: Props) {
                 {(r.body || !!r.attachments?.length) && (
                   <details className="ot-notice" open={r.newsId ? true : undefined}>
                     <summary>{r.newsId ? '资讯正文' : '公告正文'}</summary>
+                    {r.bodySource && <small>{r.bodySource}{r.bodyMethod === 'ocr' ? ' · 本机图片识别' : ''}</small>}
+                    {r.bodySource && r.bodyIssue && <small>{r.bodyIssue}</small>}
                     {r.body && <p>{r.body}</p>}
                     {r.attachments?.map((file, index) => <p key={index}>附件 · {file}</p>)}
                   </details>
                 )}
-                {r.bodyIssue && <small>{r.bodyIssue}</small>}
+                {!r.bodySource && r.bodyIssue && <small>{r.bodyIssue}</small>}
                 {agenda && display === '完整' && (
                   <small>
                     {r.kind === '作业'

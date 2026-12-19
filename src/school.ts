@@ -1,4 +1,4 @@
-import { beijingIso } from './shared.ts'
+import { beijingIso, type CampusEntry } from './shared.ts'
 import { calendarKey, factId } from './facts.ts'
 import { load } from 'cheerio/slim'
 import { z } from 'zod'
@@ -8,6 +8,8 @@ import { mondayOf, shiftDate, type Term } from './academic-calendar.ts'
 import { encodeSchool } from './courses.ts'
 import type { Portal } from './portal.ts'
 import type { Read } from './campus.ts'
+import { publicHtml } from './catalog.ts'
+import { localNewsOCR } from './news-ocr.ts'
 
 const schoolId = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,100}$/)
 const part = (x: unknown) => encodeURIComponent(schoolId.parse(String(x ?? '')))
@@ -82,14 +84,20 @@ function noticeBody(value: unknown) {
   return content.body || content.bodyIssue ? content : unavailable
 }
 
-function readableBody(html: string, source: '网络学堂' | '信息门户') {
+function visibleArticle(html: string) {
   const $ = load(html)
   $(
-    'head,script,style,noscript,template,form,input,textarea,iframe,object,embed,svg,[hidden],[aria-hidden=true]',
+    'head,script,style,noscript,template,iframe,object,embed,svg,[hidden],[aria-hidden=true]',
   ).remove()
   $('[style]')
     .filter((_, el) => /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test($(el).attr('style')!))
     .remove()
+  return $
+}
+
+function readableBody(html: string, source: '网络学堂' | '信息门户' | '我们的家园') {
+  const $ = visibleArticle(html)
+  $('form,input,textarea').remove()
   const images = $('img').length > 0
   $('br,p,li,div,tr,h1,h2,h3,h4,h5,h6').after('\n')
   $('td,th').after(' ')
@@ -120,10 +128,96 @@ const newsTitle = (value: unknown) => name(newsHtml(value)).replace(/\s+/g, ' ')
 const articleTitle = (row: Record<string, unknown>) =>
   newsTitle(row.bt) || newsTitle(row.bt_show) || newsTitle(row.bt_en)
 
-function newsContent(dto: Record<string, unknown>) {
+const community = '我们的家园'
+
+// Only INFO's matching article route can select a MyHome notice. Never use
+// a URL from the news body, a tool argument, an image link or another redirect.
+type LinkedArticle = Pick<CampusEntry, 'body' | 'bodyIssue' | 'bodySource' | 'bodyMethod'>
+async function communityNews(
+  portal: Portal,
+  id: string,
+  title: string,
+  date: unknown,
+  signal: AbortSignal,
+): Promise<LinkedArticle | undefined> {
+  const target = await portal.newsRoute(id, signal)
+  const match =
+    /^(https?):\/\/myhome\.tsinghua\.edu\.cn\/Netweb_List\/News_notice_Detail\.aspx\?code=(\d{1,10})$/.exec(
+      target ?? '',
+    )
+  if (!match) return
+  const [, protocol, code] = match
+  const url = protocol + '://myhome.tsinghua.edu.cn/Netweb_List/News_notice_Detail.aspx?code=' + code
+  const $ = visibleArticle(await publicHtml(url, signal, community, 'gb18030', true))
+  const field = (suffix: string) => $('[id="News_notice_DetailCtrl1_lbl' + suffix + '"]')
+  const heading = field('Title'),
+    published = field('add_time'),
+    content = field('quality_content')
+  const clean = (s: string) => s.normalize('NFKC').replace(/\s/g, '')
+  const stamp = published.text().match(/(\d{4})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2}):(\d{2})/)
+  const time = stamp
+    ?.slice(1)
+    .map((n) => n.padStart(2, '0'))
+    .join('')
+  const expected = formatSchoolTime(date)
+  const table = content.closest('table')
+  if (
+    [heading, published, content].some((node) => node.length !== 1) ||
+    !/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(expected) ||
+    time !== expected.replace(/\D/g, '') ||
+    clean(heading.text()) !== clean(title) ||
+    !table.is(heading.closest('table')) ||
+    !table.is(published.closest('table')) ||
+    table.find('input[type=password]').length
+  )
+    return { bodyIssue: '原文标题、发布时间或正文区域未匹配，请在信息门户核对。' }
+
+  content.find('form').remove()
+  const text = readableBody(content.html() ?? '', community)
+  const issues: string[] = []
+  if (protocol === 'http') issues.push('原文站使用 HTTP 传输，请核对校方原文。')
+  if (field('attachment').find('a').length || field('attachment1').find('a').length)
+    issues.push('原文含附件，未读取附件内容。')
+  if (text.body) {
+    if (text.bodyIssue) issues.push(text.bodyIssue)
+    return {
+      body: text.body,
+      bodyMethod: 'text',
+      bodySource: community,
+      bodyIssue: issues.join('') || undefined,
+    }
+  }
+  const images = content.find('img')
+  const src = images.length === 1 ? images.attr('src') : undefined
+  if (!src?.startsWith('data:image/png;base64,'))
+    return { bodyIssue: '原文未提供可读取的文字或单张内嵌 PNG，请在「我们的家园」查看。' }
+  const body = await localNewsOCR(portal, src, signal).catch(() => {
+    signal.throwIfAborted()
+    return undefined
+  })
+  if (!body || !/[\p{L}\d]{2}/u.test(body))
+    return { bodyIssue: '原文是图片，本机未能识别。请核对 Windows 中文 OCR 或在「我们的家园」查看原图。' }
+  const chars = Array.from(body)
+  if (chars.length > 32000) issues.push('识别文字超过 32000 字，已截断。')
+  return {
+    body: chars.slice(0, 32000).join(''),
+    bodyMethod: 'ocr',
+    bodySource: community,
+    bodyIssue: '本机图片识别，时间、地点和数字可能有误。' + issues.join(''),
+  }
+}
+
+async function newsContent(
+  dto: Record<string, unknown>,
+  portal: Portal,
+  id: string,
+  title: string,
+  signal: AbortSignal,
+) {
   const issues = new Set<string>()
   let body: string | undefined
   let linkOnly = false
+  let bodySource: string | undefined, bodyMethod: CampusEntry['bodyMethod']
   // Only inspect the three body fields. A null value, hidden markup or an
   // image-only version must not mask a readable version of the same article.
   for (const value of [dto.nr, dto.nr_show, dto.nr_en]) {
@@ -150,13 +244,28 @@ function newsContent(dto: Record<string, unknown>) {
     .filter(Boolean)
   if (!body) {
     const redirect = typeof dto.zxurl === 'string' && /^(?:https?:\/\/|\/)/i.test(dto.zxurl.trim())
-    if (linkOnly || redirect || (Array.isArray(dto.ljs_template) && dto.ljs_template.length))
+    const route = '/f/info/route?id=' + id
+    const linked: LinkedArticle | undefined =
+      dto.xxid === id && (dto.zxurl === route || dto.zxurl === 'https://info.tsinghua.edu.cn' + route)
+        ? await communityNews(portal, id, title, dto.fbsj, signal).catch(() => {
+            signal.throwIfAborted()
+            return { bodyIssue: '未能读取校方跳转原文，请稍后重试或在信息门户核对。' }
+          })
+        : undefined
+    if (linked) {
+      body = linked.body
+      bodySource = linked.bodySource
+      bodyMethod = linked.bodyMethod
+      if (linked.bodyIssue) issues.add(linked.bodyIssue)
+    } else if (linkOnly || redirect || (Array.isArray(dto.ljs_template) && dto.ljs_template.length))
       issues.add('资讯含跳转链接，门户未提供可读正文，请在信息门户打开原文。')
     else if (!issues.size && !files.length) issues.add('未取得可读正文，请在信息门户核对原文。')
   }
   if (files.length) issues.add('含附件，仅列出前 20 个可识别名称，未读附件内容。')
   return {
     body,
+    bodyMethod,
+    bodySource,
     attachments: attachments.length ? attachments : undefined,
     bodyIssue: [...issues].join('') || undefined,
   }
@@ -171,7 +280,7 @@ async function newsDetail(portal: Portal, id: unknown, title: unknown, signal: A
     dto && (dto.xxid == null || String(dto.xxid) === id) && title && articleTitle(dto) === title,
     '资讯详情未匹配，请刷新清华新闻列表后重查，外链资讯请在信息门户核对。',
   )
-  return newsContent(dto)
+  return newsContent(dto, portal, String(id), String(title), signal)
 }
 
 async function learning(portal: Portal, operation: string, id: unknown, signal: AbortSignal) {

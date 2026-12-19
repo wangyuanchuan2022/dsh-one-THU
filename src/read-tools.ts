@@ -269,7 +269,7 @@ function bodyPage({ entries: [entry], notes, ...coverage }: CampusResult, page: 
     page,
     entries: [{ ...entry, body: chars.slice(start, start + 4000).join('') || undefined }],
     nextPage: start + 4000 < chars.length ? page + 1 : undefined,
-    incompleteSources: entry.bodyIssue ? [source] : coverage.incompleteSources,
+    incompleteSources: entry.bodyIssue ? [entry.bodySource ?? source] : coverage.incompleteSources,
   }
 }
 

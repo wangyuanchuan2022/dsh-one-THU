@@ -476,9 +476,10 @@ export class Campus {
           if (request.newsId) {
             const selected = this.news.get(request.newsId)
             checkInput(selected, '资讯标识已失效，请重新查询 news 列表并使用返回的 newsId。')
-            const { body, bodyIssue, attachments } = await call('newsDetail', selected.id, selected.title)
-            entries.push({ ...selected.entry, body, bodyIssue, attachments })
-            if (bodyIssue) markIncomplete(result, '信息门户')
+            const { body, bodyIssue, attachments, bodySource, bodyMethod } =
+              await call('newsDetail', selected.id, selected.title)
+            entries.push({ ...selected.entry, body, bodyIssue, attachments, bodySource, bodyMethod })
+            if (bodyIssue) markIncomplete(result, bodySource ?? '信息门户')
             break
           }
           const articles = recordsSchema.parse(await call('news', request.page ?? 1))

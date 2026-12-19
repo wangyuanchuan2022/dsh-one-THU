@@ -540,6 +540,25 @@ export class Portal {
   get publicBrowser() {
     return this.config.browser
   }
+  // A browser fetch cannot inspect a manual redirect. Ask the authenticated
+  // request context for just the first hop, never for the destination.
+  async newsRoute(id: string, signal: AbortSignal) {
+    if (!/^[a-z0-9_-]{1,101}$/i.test(id)) return
+    const page = await this.tab('home', signal)
+    const actual = new URL(page.url())
+    const root = serviceRoot(actual, new URL(sites.home).origin)
+    signal.throwIfAborted()
+    const response = await page.context().request.get(root + 'f/info/route?id=' + id, {
+      maxRedirects: 0,
+      timeout: Math.min(this.config.queryTimeoutMs, 6000),
+    })
+    try {
+      signal.throwIfAborted()
+      if (response.status() === 302) return response.headers().location
+    } finally {
+      await response.dispose()
+    }
+  }
   async directory(signal: AbortSignal, target?: Service) {
     const release = this.hold()
     try {

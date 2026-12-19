@@ -107,6 +107,8 @@ export type CampusEntry = Partial<ReturnType<typeof import('./facts.ts').eventFa
   attachments?: string[]
   body?: string
   bodyIssue?: string
+  bodySource?: string
+  bodyMethod?: 'text' | 'ocr'
   building?: string
   week?: number
 }

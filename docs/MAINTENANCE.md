@@ -144,6 +144,7 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 | `npm run chat` | 真实 DSH 对话、工具调用、删除审批卡和拒绝结果 | 使用回环模型和临时解包副本中的离线草稿，禁止向校方写入 |
 | `npm run chat:sport` | DSH 对话中查询体育预约，触发取消审批后拒绝，核对最终结果 | 回环模型与模拟订单，禁止访问真实场馆 |
 | `npm run chat:news` | 资讯列表不带正文，按来源选中同名文章后核对模型收到的正文。面板可展开、收起并保留相邻条目 | 真实 DSH Web、隔离 Chrome、回环模型与模拟门户 |
+| `node --test tests/news-links.test.mjs` | INFO 首跳范围、匿名读取、错篇拒读、附件与隐藏内容、中文 OCR 和失败提示 | 模拟门户、离线 Chrome 和合成图片。Windows 配好简体中文 OCR 与可选依赖 `koffi` 后设置环境变量 `ONE_THU_TEST_OCR=1` 强制验收识别结果 |
 | `npm run chat:quality` | 过期零读数保留此前正值、时间、异常与核验标记，摘要不建议充值 | 真实 DSH Web、隔离 Chrome、回环模型与模拟抄表页 |
 | `npm run chat:pingpong` | 对话查询乒乓球，侧栏选分馆、切换球台、检查确认预览并返回、检查窄屏。退出后查课及访问图书馆均须返回 HTTP 400、`kind=portal`、`loginRequired=true` 并显示校园登录提示 | 真实 DSH、回环模型、隔离临时浏览器。仅在解包副本为首次显式临时登录创建离线会话，随即恢复原启动方法，保留退出后的未登录检查 |
 
