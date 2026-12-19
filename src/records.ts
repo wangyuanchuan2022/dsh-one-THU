@@ -148,7 +148,11 @@ export function validateRecord(q: RecordRequest) {
     spec.course ? '缺少 courseId，请先用 courses 获取课程。' : '此查询不使用 courseId。',
   )
   checkInput(!spec.filter || q.filter, '馆藏检索需要 filter，如“线性代数”。')
-  checkInput(q.sync === undefined || spec.sync, '只有提供公开与校内两种来源的项目可指定 sync。')
+  checkInput(
+    q.sync === undefined || spec.sync,
+    '只有提供公开与校内两种来源的项目可指定 sync。' +
+      (name === '文素讲座' ? '文素讲座没有备用来源。若已失败，请停止重试，标为未核实。' : '请省略 sync。'),
+  )
   checkInput(
     q.refresh === undefined || (!q.sync && (name === '招聘信息' || spec.sync || canRefresh(name))),
     'refresh 仅用于公开清单、学分进度、未完成课组、方案课程、教学计划完成情况、考试安排和文素讲座。',
@@ -291,7 +295,10 @@ async function publicPage(
   ) {
     const sheet = structuredClone(previous.sheet)
     sheet.note = '公开缓存，60 秒内有效。refresh=true 可刷新。' + sheet.note
-    return pageSheet(onDate(sheet, name, q.date), name, q.page, q.filter, previous.observedAt)
+    return {
+      ...pageSheet(onDate(sheet, name, q.date), name, q.page, q.filter, previous.observedAt),
+      cached: true,
+    }
   }
   const snapshot: PublicSnapshot = {}
   cache.set(name, snapshot)

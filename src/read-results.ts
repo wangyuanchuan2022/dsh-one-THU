@@ -84,6 +84,7 @@ export class ListPages {
     }
     return {
       ...data,
+      ...(snapshot ? { cached: true, observedAt: new Date(snapshot.at).toISOString() } : {}),
       entries: data.entries.slice(offset, offset + 60),
       page,
       total,

@@ -1,4 +1,4 @@
-import { resumeInput, taskFields, taskInput, compileTask } from './task-input.ts'
+import { resumeInput, taskFields, compileTask } from './task-input.ts'
 import { z } from 'zod'
 import type { Board } from './board.ts'
 import { buildingAt } from './facts.ts'
@@ -42,7 +42,7 @@ export const campusTool = campusQuery.extend({
   sync: z
     .boolean()
     .optional()
-    .describe('services仅明确要求同步本人目录时开启，calendar补查学期，双来源records查校内'),
+    .describe('services明确要求同步本人目录、calendar补查学期或双来源records查校内。文素讲座等勿传'),
   page: campusQuery.shape.page.describe('仅有nextPage才翻页，1–100，保留原条件和keyword'),
   scope: z.literal('directory').optional().describe('仅 services：本地查能力，不读记录或开窗'),
   noticeId: z
@@ -65,6 +65,9 @@ const noticeInput = campusTool
   .pick({ courseId: true, noticeId: true, page: true })
   .extend({ topic: z.literal('notices'), courseId: campusQuery.shape.courseId.unwrap() })
 const newsInput = campusTool.pick({ newsId: true, page: true }).extend({ topic: z.literal('news') })
+const newsBatch = campusTool
+  .pick({ newsPages: true })
+  .extend({ topic: z.literal('news'), newsPages: taskFields.newsPages.unwrap() })
 const recordInput = campusTool
   .pick({
     keyword: true,
@@ -108,8 +111,13 @@ export function readExample(input: unknown, study: boolean) {
   if (study) {
     const topic = campusTool.shape.topic.safeParse(value?.topic).data
     switch (topic) {
-      case 'task':
-        return { topic: 'services', scope: 'directory', keyword: '当前借阅' }
+      case 'task': {
+        const first = Array.isArray(value?.sources) ? value.sources[0] : undefined
+        const source = taskFields.sources.unwrap().element.safeParse(first)
+        return { topic: 'services', scope: 'directory', keyword: source.data ?? '学堂待交' }
+      }
+      case 'news':
+        return value?.newsPages !== undefined ? { topic, newsPages: 2 } : { topic }
       case 'plan':
         return { topic, date: beijing(1), libraries: ['北馆', '西馆'], sport: '北体乒乓球' }
       case 'records':
@@ -217,12 +225,7 @@ export function studyInput(input: unknown) {
   if (topic === 'task') {
     if (Object.hasOwn(input as object, 'snapshot'))
       return parse(resumeInput, input, '请原样使用 resume，不混传查询条件。')
-    const data = parse(
-      taskInput,
-      input,
-      'task 需 sources 数组，逐项使用枚举中的来源，不支持“全部”。范围不明先询问。',
-    )
-    return { topic, plan: compileTask(data) } as const
+    return { topic, plan: compileTask(input) } as const
   }
   checkInput(
     !input || typeof input !== 'object' || !Object.hasOwn(input, 'sources'),
@@ -242,7 +245,16 @@ export function studyInput(input: unknown) {
         (topic === 'homework' ? '按日查学堂待交用 task，sources 选学堂待交，沿用请求日，days=1。' : ''),
     )
   if (topic === 'notices') return parse(noticeInput, input, '先用 courses 取 courseId，再用 notices 查列表。')
-  if (topic === 'news') return parse(newsInput, input, 'news 仅用 page 翻页，读单篇加列表返回的 newsId。')
+  if (topic === 'news') {
+    if (Object.hasOwn(input as object, 'newsPages')) {
+      const { newsPages } = parse(newsBatch, input, 'newsPages 取前 1–5 页列表，不可与 page 或 newsId 混传。')
+      return {
+        topic: 'task',
+        plan: compileTask({ topic: 'task', sources: ['清华新闻'], newsPages }, true),
+      } as const
+    }
+    return parse(newsInput, input, 'news 用 page 翻页，读单篇加列表返回的 newsId。')
+  }
   if (topic === 'plan')
     return parse(
       planInput,
@@ -318,6 +330,7 @@ export function newsResult(result: CampusResult, newsId?: string, page = 1) {
   return {
     ...result,
     page,
+    contentScope: 'headlines',
     total: result.entries.length,
     nextPage: result.entries.length === 20 ? page + 1 : undefined,
     hint: result.entries.length
@@ -335,6 +348,7 @@ function bodyPage({ entries: [entry], notes, ...coverage }: CampusResult, page: 
     notes,
     total: 1,
     page,
+    contentScope: !entry.body?.trim() ? 'unavailable' : entry.bodyIssue ? 'partial_body' : 'body',
     entries: [{ ...entry, body: chars.slice(start, start + 4000).join('') || undefined }],
     nextPage: start + 4000 < chars.length ? page + 1 : undefined,
     incompleteSources: entry.bodyIssue ? [entry.bodySource ?? source] : coverage.incompleteSources,

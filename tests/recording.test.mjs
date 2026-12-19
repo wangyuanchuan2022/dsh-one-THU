@@ -497,7 +497,8 @@ test('structured errors remain failures and distinguish service verification fro
     }),
   )
   await assert.rejects(study({ topic: 'rain' }), (e) => {
-    const { latencyMs, ...failure } = JSON.parse(e.message)
+    const { dispatchedAt, completedAt, latencyMs, ...failure } = JSON.parse(e.message)
+    assert.ok(Number.isInteger(dispatchedAt) && completedAt >= dispatchedAt)
     assert.ok(Number.isInteger(latencyMs) && latencyMs >= 0)
     assert.deepEqual(failure, {
       status: 'error',

@@ -168,6 +168,9 @@ Portal.prototype.json=async function(site,path,signal,options={}){
           assert.equal(detail.entries.length, 1)
           assert.equal(detail.entries[0].body, '仅限本科生，周四晚七点在六教。')
           assert.ok(campus.input_schema.properties.sources.items.enum.includes('清华新闻'))
+          assert.match(campus.input_schema.properties.sources.description, /12/)
+          assert.match(campus.input_schema.properties.newsPages.description, /news.*task/)
+          assert.match(campus.input_schema.properties.days.description, /课表.*OJ/)
           name = 'one_thu_campus'
           input = {
             topic: 'task',
@@ -178,6 +181,7 @@ Portal.prototype.json=async function(site,path,signal,options={}){
           }
         } else {
           const task = toolText(results[2])
+          assert.ok(Number.isInteger(task.dispatchedAt) && task.completedAt >= task.dispatchedAt)
           assert.deepEqual(
             {
               status: task.status,

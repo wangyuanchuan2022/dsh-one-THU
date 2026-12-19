@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { shiftDate } from './academic-calendar.ts'
-import { checkInput, day, semester } from './input.ts'
+import { checkInput, day, InputError, semester } from './input.ts'
 import { beijing, type Venue } from './shared.ts'
 import type { RecordName } from './record-types.ts'
 
@@ -54,12 +54,38 @@ export const taskRoutes = new Map<string, TaskSource>([
   ...keys(reservationAreas).map((s) => ['search/' + reservationAreas[s] + '/mine', s] as const),
   ...recordSources.map((s) => ['records/' + s, s] as const),
 ])
+const maxSources = 12
+const windowSources = ['课表', '学堂待交', '雨课堂', 'OJ'] as const
+const windowLabel = windowSources.join('、')
 export const taskFields = {
-  sources: z.array(source).min(1).max(12).optional().describe('仅task，预约查本人，作业查待交和待核对'),
-  exclude: z.array(z.string().max(32)).max(12).optional().describe('task排除优先'),
-  days: z.int().min(1).max(7).optional().describe('课表待交1–7天，默认7'),
+  sources: z
+    .array(source)
+    .min(1)
+    .max(maxSources)
+    .optional()
+    .describe(
+      '仅task，每次1–' +
+        maxSources +
+        '项，超限分批。雨课堂、OJ直接列入，勿传rain/oj。预约查本人，作业查待交和待核对',
+    ),
+  exclude: z
+    .array(z.string().max(32))
+    .max(maxSources)
+    .optional()
+    .describe('task排除优先，沿用sources枚举，最多' + maxSources + '项'),
+  days: z
+    .int()
+    .min(1)
+    .max(7)
+    .optional()
+    .describe('仅task的' + windowLabel + '，1–7天默认7，不限定考试和其他记录'),
   depth: z.enum(['list', 'body']).optional().describe('正文加标题keyword'),
-  newsPages: z.int().min(1).max(5).optional().describe('新闻前1–5页，默认1'),
+  newsPages: z
+    .int()
+    .min(1)
+    .max(5)
+    .optional()
+    .describe('news或task含清华新闻时读前1–5页列表。勿与page、newsId混传'),
   snapshot: z.string().uuid().optional().describe('用resume续查'),
 }
 export const resumeInput = z.strictObject({
@@ -70,7 +96,7 @@ export const resumeInput = z.strictObject({
 export const taskInput = z.strictObject({
   topic: z.literal('task'),
   sources: taskFields.sources.unwrap(),
-  exclude: z.array(source).max(12).optional(),
+  exclude: z.array(source).max(maxSources).optional(),
   days: taskFields.days,
   date: day.optional(),
   semester: semester.optional(),
@@ -79,36 +105,81 @@ export const taskInput = z.strictObject({
   keyword: z.string().trim().min(1).max(64).optional(),
   filter: z.string().trim().min(1).max(80).optional(),
 })
-export type TaskInput = z.infer<typeof taskInput>
-export function compileTask(q: TaskInput) {
-  const excluded = [...new Set(q.exclude)]
-  const requested = [...new Set(q.sources)].filter((name) => !excluded.includes(name))
-  checkInput(requested.length, '排除后没有来源，请先询问要查哪些事项。')
+// Report independent mistakes together. Never echo caller-supplied names, filters or unknown keys.
+function schemaProblems(raw: Record<string, unknown>, issues: z.core.$ZodIssue[]) {
+  const problems = new Set<string>()
+  for (const issue of issues) {
+    const field = issue.path[0]
+    if (issue.code === 'unrecognized_keys') {
+      if (issue.keys.some((k) => k === 'rain' || k === 'oj'))
+        problems.add('task 不传 rain/oj 开关。按需将雨课堂、OJ写入 sources，排除项写入 exclude。')
+      if (issue.keys.some((k) => k !== 'rain' && k !== 'oj')) problems.add('删除 task 不适用的字段。')
+    } else if (field === 'sources' || field === 'exclude') {
+      const list = raw[field]
+      if (issue.code === 'too_big' && Array.isArray(list))
+        problems.add(
+          field + ' 收到 ' + list.length + ' 项，最多 ' + maxSources + ' 项。按需分批并保留排除范围。',
+        )
+      else if (issue.path.length > 1) problems.add(field + ' 仅接受枚举中的来源名称。')
+      else
+        problems.add(
+          field + ' 需' + (field === 'sources' ? '非空' : '') + '数组，最多 ' + maxSources + ' 项。',
+        )
+    } else if (typeof field === 'string' && Object.hasOwn(taskInput.shape, field)) {
+      const format: Record<string, string> = {
+        date: 'YYYY-MM-DD',
+        days: '1–7 的整数',
+        newsPages: '1–5 的整数',
+        semester: '如 2026-2027-1',
+      }
+      problems.add('请核对字段 ' + field + (format[field] ? '，' + format[field] : '') + '。')
+    } else problems.add('请核对 task 参数。')
+  }
+  return problems
+}
+
+export function compileTask(input: unknown, asNewsList = false) {
+  const raw = (input ?? {}) as Record<string, unknown>
+  const parsed = taskInput.safeParse(input)
+  const problems = schemaProblems(raw, parsed.error?.issues ?? [])
+  // Use only recognized sources for further diagnostics, never for partial execution.
+  const names = (list: unknown) =>
+    Array.isArray(list) ? list.filter((s): s is TaskSource => source.options.includes(s)) : []
+  const selection = parsed.success
+    ? parsed.data
+    : { sources: names(raw.sources), exclude: names(raw.exclude) }
+  const excluded = [...new Set(selection.exclude)]
+  const requested = [...new Set(selection.sources)].filter((name) => !excluded.includes(name))
   const has = (...names: TaskSource[]) => names.some((name) => requested.includes(name))
-  const weekly = has('课表', '学堂待交', '雨课堂', 'OJ')
+  const selectedWindow = requested.filter((name) => windowSources.some((s) => name === s))
+  const weekly = selectedWindow.length > 0
   const articles = has('清华新闻', '学堂公告')
-  checkInput(!q.date || weekly || has('考试安排'), 'date 只用于课表、待交和当日考试。')
-  checkInput(!q.semester || has('学期计划', '考试安排'), 'semester 只限定学期计划和考试安排。')
-  checkInput(!(q.semester && q.date && has('考试安排')), '查考试安排时，date 与 semester 二选一。')
-  checkInput(!q.days || weekly, 'days 只用于课表和待交。')
-  checkInput(!q.filter || has('学堂待交', '学堂公告', '课件'), 'filter 仅用于网络学堂课名。')
-  checkInput(
-    !has('学堂公告', '课件') || q.filter,
-    '查公告或课件需 filter 填完整课名。仅明确要求所有课程时填“全部课程”。',
-  )
-  checkInput(!q.newsPages || has('清华新闻'), 'newsPages 仅用于清华新闻。')
-  checkInput(!q.keyword || articles, 'keyword 仅匹配清华新闻和学堂公告标题。')
-  checkInput(
-    q.depth !== 'body' || (articles && q.keyword),
-    '正文需选清华新闻或学堂公告，并用 keyword 限定标题。',
-  )
+  if (parsed.success && !requested.length) problems.add('排除后没有来源，请先询问要查哪些事项。')
+  if (requested.length) {
+    if (raw.date && !weekly && !has('考试安排'))
+      problems.add('date 仅限' + windowLabel + '和当日考试安排。其他记录不能按此日期筛选。')
+    if (raw.days && !weekly) problems.add('days 仅限' + windowLabel + '。考试和其他记录不支持天数。')
+    if (raw.semester && !has('学期计划', '考试安排')) problems.add('semester 只限定学期计划和考试安排。')
+    if (raw.semester && raw.date && has('考试安排')) problems.add('查考试安排时，date 与 semester 二选一。')
+    if (raw.filter && !has('学堂待交', '学堂公告', '课件')) problems.add('filter 仅用于网络学堂课名。')
+    if (has('学堂公告', '课件') && !raw.filter)
+      problems.add('公告或课件需 filter 填完整课名。仅本人明确要求时填“全部课程”。')
+    if (raw.newsPages && !has('清华新闻')) problems.add('newsPages 仅用于清华新闻。')
+    if (raw.keyword && !articles) problems.add('keyword 仅匹配清华新闻和学堂公告标题。')
+    if (raw.depth === 'body' && !(articles && raw.keyword))
+      problems.add('正文需选清华新闻或学堂公告，并用 keyword 限定标题。')
+  }
+  if (!parsed.success || problems.size) throw new InputError([...problems].join(''))
+  const q = parsed.data
   const from = q.date ?? beijing()
   const range = weekly ? { from, to: shiftDate(from, (q.days ?? 7) - 1) } : undefined
   checkInput(!range || day.safeParse(range.to).success, '日期范围超出支持的年份。')
   return {
     requested,
     excluded,
+    asNewsList,
     range,
+    windowSources: weekly ? selectedWindow : undefined,
     examDate: has('考试安排') ? q.date : undefined,
     semester: q.semester,
     depth: q.depth ?? 'list',

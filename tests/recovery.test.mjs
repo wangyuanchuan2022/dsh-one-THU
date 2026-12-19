@@ -62,7 +62,10 @@ test('INFO reads source counts, SRT navigates to current projects and excludes h
   await page.setContent(
     '<section class="dbsx"><div class="hdrc">待办事项</div><ul class="todolist"><a><span>系统</span><span>12</span></a></ul></section><div class="dbsx news"><div class="hdrc">待办事项</div><ul class="todolist"><a><span>新闻</span><span>34</span></a></ul></div>',
   )
-  assert.deepEqual((await lib.visibleSheet(page, '门户待办', signal(), 500)).rows, [['系统', '12']])
+  const counts = await lib.visibleSheet(page, '门户待办', signal(), 500)
+  assert.deepEqual(counts.rows, [['系统', '12']])
+  assert.equal(counts.countsOnly, true)
+  assert.deepEqual(counts.incompleteSources, ['门户待办'])
   await context.route('**/s_srt.v_srt_xslx_dqxx.do?*', (r) =>
     r.fulfill({
       contentType: 'text/html;charset=utf-8',

@@ -54,7 +54,7 @@ export const campusQuery = z.strictObject({
   date: day
     .optional()
     .describe(
-      '北京YYYY-MM-DD，仅agenda/calendar/plan/task/classrooms及指定records。学堂courses和homework勿传',
+      '北京YYYY-MM-DD。task仅课表、学堂待交、雨课堂、OJ和当日考试安排。另用于agenda/calendar/plan/classrooms及指定records',
     ),
   semester: semester
     .optional()
@@ -65,8 +65,8 @@ export const campusQuery = z.strictObject({
     .regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,89}$/)
     .optional()
     .describe('homework/notices/files及作业详情、课程讨论必填。先查courses取值'),
-  rain: z.boolean().optional(),
-  oj: z.boolean().optional(),
+  rain: z.boolean().optional().describe('仅agenda/plan。task用来源雨课堂'),
+  oj: z.boolean().optional().describe('仅agenda/plan。task用来源OJ'),
   building: z
     .string()
     .min(1)

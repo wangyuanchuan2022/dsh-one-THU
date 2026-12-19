@@ -84,6 +84,7 @@ export async function runTask(plan: TaskPlan, read: Readers, parent: AbortSignal
   async function news(state: Progress) {
     const seen = new Set<string>()
     state.details = 0
+    if (plan.depth === 'list') state.notes.push('仅标题列表，未读取正文。推荐前按候选 newsId 逐篇查 news。')
     for (let page = 1; page <= plan.newsPages!; page++) {
       const data = await read.campus({ topic: 'news', page }, signal)
       checkSource(state, data)
@@ -216,7 +217,8 @@ export async function runTask(plan: TaskPlan, read: Readers, parent: AbortSignal
       signal,
       batch,
     )
-    if (next || meta.incompleteSources?.length) incomplete(state, '仅取得部分记录，请单查核对。')
+    if (meta.countsOnly) incomplete(state, '门户仅提供分系统数量，未取得逐项明细。')
+    else if (next || meta.incompleteSources?.length) incomplete(state, '仅取得部分记录，请单查核对。')
     state.meta = meta
     for (const [i, values] of rows.entries()) {
       if (!put(source, state, { values, event: events?.[i], id: rowIds?.[i] })) break

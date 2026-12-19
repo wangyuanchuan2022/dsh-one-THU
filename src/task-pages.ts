@@ -62,11 +62,22 @@ export class TaskReport {
     return true
   }
   page(page: number, snapshot?: string) {
-    const { requested, excluded, ...scope } = this.plan
+    const { requested, excluded, asNewsList, ...scope } = this.plan
     const completed = requested.filter((key) => this.progress[key]?.status === 'ok')
     const missing = requested.filter((key) => this.progress[key]?.status !== 'ok')
     const pages = this.pages.length
     const nextPage = page < pages ? page + 1 : undefined
+    const news = this.progress.清华新闻
+    const content = asNewsList
+      ? {
+          entries: this.pages[page - 1].清华新闻 ?? [],
+          total: news?.count,
+          pagesRead: news?.pagesRead,
+          contentScope: 'headlines',
+          kind: news?.kind,
+          notes: news?.notes,
+        }
+      : { results: this.pages[page - 1], progress: this.progress }
     return {
       requested,
       excluded,
@@ -75,8 +86,7 @@ export class TaskReport {
       missing,
       incompleteSources: missing.length ? missing : undefined,
       complete: pages === 1 && !missing.length,
-      progress: this.progress,
-      results: this.pages[page - 1],
+      ...content,
       page,
       pages,
       nextPage,
@@ -113,6 +123,6 @@ export class TaskPages {
       '任务快照失效，请按原条件重新查询，不要拼接不同快照。',
     )
     checkInput(page >= 2 && page <= saved.report.pages.length, '请使用本次任务返回的 resume 续查。')
-    return saved.report.page(page, id)
+    return { ...saved.report.page(page, id), cached: true, observedAt: new Date(saved.at).toISOString() }
   }
 }

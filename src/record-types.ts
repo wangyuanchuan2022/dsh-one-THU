@@ -110,6 +110,7 @@ export const dateColumns: Partial<Record<ServiceName, readonly string[]>> = {
 }
 export const datedRecords = ['考试安排', ...Object.keys(dateColumns)]
 export type Sheet = Coverage & {
+  countsOnly?: boolean
   rowIds?: string[]
   source: string
   columns: string[]

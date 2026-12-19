@@ -304,7 +304,8 @@ try {
     assert.doesNotMatch(await page.locator('.ot-panel').innerText(), /终端|npm run|导入本人/)
     const snapshot = output.match(/CAMPUS_RESULT (.+)/)
     assert.ok(snapshot, 'No tool probe')
-    const [registered, { latencyMs, ...portalStatus }, week] = JSON.parse(snapshot[1])
+    const [registered, { dispatchedAt, completedAt, latencyMs, ...portalStatus }, week] = JSON.parse(snapshot[1])
+    assert.ok(Number.isInteger(dispatchedAt) && completedAt >= dispatchedAt)
     assert.ok(Number.isInteger(latencyMs) && latencyMs >= 0)
     assert.deepEqual([registered, portalStatus, week], [
       ['one_thu_action', 'one_thu_campus', 'one_thu_search'],

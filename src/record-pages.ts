@@ -877,9 +877,11 @@ export async function visibleSheet(
             if (column === -1 || data.rows.some((row) => !normalize(row[column]).includes(keyword)))
               throw new UnverifiedList('课程库返回的课名与检索词不符，未使用默认列表代替检索结果。')
           }
+          const countsOnly = name === '门户待办' && data.columns[0] === '待办来源'
           return {
             source: name + ' · ' + url.hostname,
-            incompleteSources: data.incomplete || instructionsOnly ? [name] : undefined,
+            countsOnly: countsOnly || undefined,
+            incompleteSources: data.incomplete || instructionsOnly || countsOnly ? [name] : undefined,
             columns: data.columns,
             rows: data.rows,
             note: rule
@@ -888,7 +890,7 @@ export async function visibleSheet(
                 (data.incomplete && data.rows.length ? '有更多分页或部分字段未能核实。' : '')
               : name === 'SRT'
                 ? '仅列当前可见项目表，不含其他标签页、结题项目或报名资格。'
-                : data.columns[0] === '待办来源'
+                : countsOnly
                   ? '门户按系统显示待办数量，不包含每项详情。'
                   : !data.rows.length
                     ? '校方当前列表明确显示为空，仅限本页范围。'
