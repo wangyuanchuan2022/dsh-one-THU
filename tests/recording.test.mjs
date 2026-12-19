@@ -497,8 +497,11 @@ test('structured errors remain failures and distinguish service verification fro
     }),
   )
   await assert.rejects(study({ topic: 'rain' }), (e) => {
-    assert.deepEqual(JSON.parse(e.message), {
+    const { latencyMs, ...failure } = JSON.parse(e.message)
+    assert.ok(Number.isInteger(latencyMs) && latencyMs >= 0)
+    assert.deepEqual(failure, {
       status: 'error',
+      retrySameInput: false,
       where: 'one_thu_campus rain',
       kind: 'verification',
       message: '请完成服务验证。',

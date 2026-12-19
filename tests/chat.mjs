@@ -194,6 +194,8 @@ Portal.prototype.json=async function(site,path,signal,options={}){
               complete: true,
             },
           )
+          assert.ok(Number.isInteger(task.latencyMs) && task.latencyMs >= 0)
+          assert.ok(Number.isInteger(task.progress.清华新闻.latencyMs))
           assert.equal(task.results.清华新闻[0].body, '仅限本科生，周四晚七点在六教。')
           assert.match(JSON.stringify(task.results.未完成课组), /示例计算课组/)
           assert.doesNotMatch(result, /test1|test2|校园活动/)
@@ -204,6 +206,9 @@ Portal.prototype.json=async function(site,path,signal,options={}){
         assert.match(campus.description, /plan.*date.*libraries.*sport/)
         assert.match(campus.description, /records.*keyword.*classrooms.*building.*week/)
         assert.match(campus.description, /services.*INFO.*records.*keyword/)
+        assert.ok(campus.input_schema.properties.topic.enum.includes('task'))
+        const sources = campus.input_schema.properties.sources.items.enum
+        assert.ok(sources.includes('学期计划') && sources.includes('教学计划完成情况'))
         assert.equal(campus.input_schema.properties.sport.type, 'string')
         assert.match(campus.input_schema.properties.scope.description, /不读记录/)
         assert.deepEqual(campus.input_schema.required, ['topic'])

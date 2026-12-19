@@ -211,6 +211,7 @@ export async function runTask(plan: TaskPlan, read: Readers, parent: AbortSignal
         topic: 'records',
         keyword: source,
         date: source === '考试安排' ? plan.examDate : undefined,
+        semester: source === '学期计划' || source === '考试安排' ? plan.semester : undefined,
       },
       signal,
       batch,
@@ -230,12 +231,15 @@ export async function runTask(plan: TaskPlan, read: Readers, parent: AbortSignal
       state.notes.push(loginRequired ? '门户待登录，未继续访问。' : '任务超时，未访问。')
       continue
     }
+    const started = performance.now()
     try {
       await collect(source, state)
       if (state.status === 'ok') state.count ??= 0
     } catch (error) {
       failed(state, error)
       if (!state.count) state.status = 'unverified'
+    } finally {
+      state.latencyMs = Math.round(performance.now() - started)
     }
   }
   parent.throwIfAborted()

@@ -7,6 +7,7 @@ import {
   venueTimestamp,
   Notice,
   ServiceVerification,
+  UnverifiedList,
   LoginRequired,
   type Change,
   type Query,
@@ -240,7 +241,12 @@ export class VenueAccess {
         })
       }
     }
-    check(!failed || successful, '没有房间类型返回可核对的时段，请检查学校服务和授权。')
+    if (failed && !successful)
+      throw new UnverifiedList(
+        '没有房间类型返回可核对的时段。' +
+          failed +
+          '类读取失败，尚未筛选人数和时间。不能判定无房，勿换时段重试，请核对服务和授权。',
+      )
     return { rooms, failed, needsEmail: await this.portal.spaceNeedsEmail?.() }
   }
   private async seats(request: Query, signal: AbortSignal, snapshot: boolean) {

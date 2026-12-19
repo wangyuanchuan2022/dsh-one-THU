@@ -36,9 +36,12 @@ export const campusTool = campusQuery.extend({
     .max(64)
     .optional()
     .describe('task标题词，services 搜 INFO，records 用事项全名或 services 返回的 records 查询词'),
-  refresh: z.boolean().optional().describe('仅公开records刷新'),
-  sync: z.boolean().optional().describe('services本人目录/calendar补查学期/部分records校内源'),
-  page: campusQuery.shape.page.describe('按 nextPage 翻页，1–100，原条件不变'),
+  refresh: z.boolean().optional().describe('明确要求刷新时用于公开清单、学分与计划完成、考试或文素讲座'),
+  sync: z
+    .boolean()
+    .optional()
+    .describe('services仅明确要求同步本人目录时开启，calendar补查学期，双来源records查校内'),
+  page: campusQuery.shape.page.describe('仅有nextPage才翻页，1–100，保留原条件和keyword'),
   scope: z.literal('directory').optional().describe('仅 services：本地查能力，不读记录或开窗'),
   noticeId: z
     .string()
@@ -101,6 +104,7 @@ export function readExample(input: unknown, study: boolean) {
       case 'plan':
         return { topic, date: beijing(1), libraries: ['北馆', '西馆'], sport: '北体乒乓球' }
       case 'records':
+        if (value?.keyword === '作业') return { topic: 'agenda', date: beijing() }
         if (value?.keyword === '考试安排') return { topic, keyword: '考试安排', date: beijing() }
         if (value?.keyword === '馆藏检索') return { topic, keyword: '馆藏检索', filter: '线性代数' }
         if (value?.keyword === '作业详情' || value?.keyword === '课程讨论') return { topic: 'courses' }
@@ -220,6 +224,10 @@ export function studyInput(input: unknown) {
   if (topic === 'records') {
     const data = parse(recordInput, input)
     checkInput(
+      data.keyword !== '作业',
+      '作业列表不用 records。七日待交用 agenda，跨平台待交用 task，单课先 courses 取 courseId 再查 homework，说明用 records 的作业详情。',
+    )
+    checkInput(
       data.keyword || Object.keys(data).length === 1,
       'records 查单项需 keyword，filter 只筛选结果。查清单只传 topic，不带 date、page 等字段。',
     )
@@ -231,7 +239,10 @@ export function studyInput(input: unknown) {
       !data.scope || (!!data.keyword && !data.sync),
       'scope=directory 必填 keyword，不能同步本人目录。',
     )
-    checkInput(data.keyword || (data.page ?? 1) === 1, 'services 翻页需 keyword，可填分类名。')
+    checkInput(
+      data.keyword || (data.page ?? 1) === 1,
+      'services 分类总览不翻页。按分类查请传 keyword，只在有 nextPage 时沿用原条件翻页。',
+    )
     return data
   }
   const q = parse(campusQuery, input)
@@ -246,7 +257,9 @@ export function studyInput(input: unknown) {
       (q.topic === 'classrooms' && q.building && buildingAt(q.building) && !q.week && !q.weekday),
     q.topic === 'classrooms'
       ? '请用 buildings 核对楼名。可用 week、weekday 和 period 筛选，date 仅用于已识别楼名且不与周次混传。'
-      : '该查询不使用 date。',
+      : q.topic === 'buildings'
+        ? 'buildings 列教学楼，不传 date。查指定日空教室用 classrooms 加 building 和 date。'
+        : '该查询不使用 date。',
   )
   return q
 }

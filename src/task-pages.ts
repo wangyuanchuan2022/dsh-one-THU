@@ -12,6 +12,7 @@ export type Progress = {
   pagesRead?: number
   details?: number
   kind?: string
+  latencyMs?: number
   meta?: object
 }
 export function incomplete(progress: Progress, note: string) {

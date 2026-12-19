@@ -20,6 +20,7 @@ import {
   type RecordPage,
 } from './record-types.ts'
 import type { Board } from './board.ts'
+import { canRefresh, type RecordCache } from './record-cache.ts'
 import { eventFacts, identityHint, quality } from './facts.ts'
 
 // This memo belongs to one task only, including failures. The three views
@@ -86,6 +87,12 @@ async function readSheet(
           ),
           term,
         )
+        // A task may only open the selected sources. The optional enrollment
+        // comparison belongs to the dedicated records query.
+        if (batch) {
+          sheet.note += ' 组合查询只读学期计划，未对照已选课程。'
+          return sheet
+        }
         try {
           const selected = await board.courses.query(
             { area: 'course', action: 'mine', semester: term },
@@ -143,8 +150,8 @@ export function validateRecord(q: RecordRequest) {
   checkInput(!spec.filter || q.filter, '馆藏检索需要 filter，如“线性代数”。')
   checkInput(q.sync === undefined || spec.sync, '只有提供公开与校内两种来源的项目可指定 sync。')
   checkInput(
-    q.refresh === undefined || (!q.sync && (name === '招聘信息' || spec.sync)),
-    'refresh 仅用于公开清单，不能与校内查询混用。',
+    q.refresh === undefined || (!q.sync && (name === '招聘信息' || spec.sync || canRefresh(name))),
+    'refresh 仅用于公开清单、学分进度、未完成课组、方案课程、教学计划完成情况、考试安排和文素讲座。',
   )
   checkInput(!q.date || !q.semester, 'date 与 semester 二选一。')
   checkInput(!q.date || spec.date, '此事项不支持 date。只有需要整份结果时才去掉 date，不能据此断言当日情况。')
@@ -192,7 +199,10 @@ export function pageSheet(
         })
       : sheet.rows
   const start = (page - 1) * size
-  checkInput(page === 1 || start < rows.length, '该页超出已读取的结果，请从第 1 页查询。')
+  checkInput(
+    page === 1 || start < rows.length,
+    '该页超出已读取的结果。仅有 nextPage 才继续，缺失时停止翻页。',
+  )
   const limit = name === '作业详情' ? 1200 : 160
   const cut = (value: string) => (value.length > limit ? value.slice(0, limit) + '…' : value)
   const visible = rows.slice(start, start + size)
@@ -294,6 +304,7 @@ export async function queryRecords(
   q: RecordRequest,
   request: AbortSignal,
   batch?: RecordBatch,
+  cache?: RecordCache,
 ) {
   const name = validateRecord(q)
   const signal = board.sessionSignal(request)
@@ -301,22 +312,31 @@ export async function queryRecords(
   if (name === '招聘信息') return publicPage(board, name, q, signal, () => publicJobs(signal))
   if (usesServicePage(name) && publicViews[name] && !q.sync)
     return publicPage(board, name, q, signal, () => publicRecord(name, signal))
-  // withCourseRead already owns the portal. A second hold would block SSO recovery.
-  const release = ['学期计划', '馆藏检索'].includes(name) ? undefined : board.courses.portal.hold()
-  try {
-    const sheet = await readSheet(board, name, q, signal, batch)
-    signal.throwIfAborted()
-    return pageSheet(
-      onDate(sheet, name, q.date),
-      name,
-      q.page,
-      name === '馆藏检索' || name === '作业详情' || name === '课程库信息' ? undefined : q.filter,
-      Date.now(),
-      batch ? 1200 : 12,
-    )
-  } finally {
-    release?.()
+  async function load() {
+    // withCourseRead already owns the portal. A second hold would block SSO recovery.
+    const release = ['学期计划', '馆藏检索'].includes(name) ? undefined : board.courses.portal.hold()
+    try {
+      return await readSheet(board, name, q, signal, batch)
+    } finally {
+      release?.()
+    }
   }
+  if (batch && name !== '文素讲座') cache?.discard(name)
+  // A task's academic views always share one fresh report, never mixed snapshots.
+  const { sheet, at, cached } =
+    cache && canRefresh(name) && (!batch || name === '文素讲座')
+      ? await cache.read(name, q, signal, load)
+      : { sheet: await load(), at: Date.now(), cached: false }
+  signal.throwIfAborted()
+  const result = pageSheet(
+    onDate(sheet, name, q.date),
+    name,
+    q.page,
+    name === '馆藏检索' || name === '作业详情' || name === '课程库信息' ? undefined : q.filter,
+    at,
+    batch ? 1200 : 12,
+  )
+  return cached ? { ...result, cached: true } : result
 }
 export const recordIndex = {
   groups: coreGroups,

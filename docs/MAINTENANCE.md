@@ -110,6 +110,12 @@ node tests/smoke.mjs --chat --directory
 node tests/smoke.mjs --chat --recording
 ```
 
+### 构建与工具清单核对
+
+排查已安装插件时先运行 `npm run check:tools`。命令在隔离宿主中分别注册当前源码与 `dist/index.js`，比较三个工具的名称、说明和完整参数定义。它不改写 `dist`，不读取校园资料。正常应显示 18 个主题、31 个组合来源。旧构建可能显示 17 个主题、0 个组合来源，即使插件版本号相同。
+
+如果需要更新本机链接的构建，在确认实际安装目录后运行 `npm run build` 和 `npm run check:tools`。正常重启使用该目录的 DSH，在新会话核对 `one_thu_campus` 的 `topic` 是否包含 `task`，以及 `sources.items.enum` 是否包含学期计划和教学计划完成情况。磁盘检查只能证明本地工具定义一致，无法检测已启动进程内的缓存或其他安装目录。
+
 `npm test` 先构建，再串行运行 `tests/*.test.mjs`。`npm pack` 会重新构建并生成当前版本的压缩包。后续 Web 和对话测试读取该压缩包，改源码后要重新打包。若 DSH 位于其他路径，可将 `DSH_BIN` 设为当前 DSH 的 `lib/bin.js` 绝对路径。测试读取宿主版本并核对 `engines.dsh`。
 
 macOS 上全局安装的 DSH 常位于 `~/.npm-global` 或 Homebrew 目录，而 `tests/smoke.mjs` 的默认候选只查找 Node 同级的 `node_modules`。项目会在默认候选不存在时从 PATH 定位 `dsh` 并解析到真实的 `lib/bin.js`；也可以显式指定：
@@ -125,7 +131,8 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 | 测试 | 覆盖 | 隔离方式 |
 | --- | --- | --- |
 | `tests/standalone.test.mjs` | 构建产物、运行依赖、统一登录提示与参数白名单 | 离线，无登录态 |
-| `tests/tasks.test.mjs` | 29 个来源的本地发现、排除优先、学堂与教务共享读取、公告和新闻范围、分页、取消、授权失效及操作隔离 | `node --test tests/tasks.test.mjs`，打包后用 `npm run chat:news` 验证真实宿主回执 |
+| `tests/audit.test.mjs`、`tests/tool-contract.test.mjs` | 同名作业、分页与刷新、重复失败、目录同步、学期范围和构建差异 | `node --test tests/audit.test.mjs` 和 `npm run check:tools` |
+| `tests/tasks.test.mjs` | 31 个来源的本地发现、排除优先、学堂与教务共享读取、公告和新闻范围、分页、取消、授权失效及操作隔离 | `node --test tests/tasks.test.mjs`，打包后用 `npm run chat:news` 验证真实宿主回执 |
 | `tests/query-integrity.test.mjs` | 逐个核对所有规范事项、只查目录、汇款拒绝与会话切换、并发取消、学堂上限、分馆缺项和跨页尾项 | 离线，无登录态 |
 | `tests/webvpn.test.mjs` | WebVPN 封装地址还原、认证后的 INFO 状态识别、封装页内读取与门户目录 | 离线 Chrome 与合成响应 |
 | `tests/handoff.test.mjs` | 门户登录标记、补充验证、异步余额、座位重连上限、研讨间部分失败、体育网页只读查询 | 离线 Chrome 和合成响应 |

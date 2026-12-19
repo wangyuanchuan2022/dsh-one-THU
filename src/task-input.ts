@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { shiftDate } from './academic-calendar.ts'
-import { checkInput, day } from './input.ts'
+import { checkInput, day, semester } from './input.ts'
 import { beijing, type Venue } from './shared.ts'
 import type { RecordName } from './record-types.ts'
 
@@ -21,6 +21,8 @@ const recordSources = [
   '学分进度',
   '未完成课组',
   '方案课程',
+  '学期计划',
+  '教学计划完成情况',
   '考试安排',
   '全部成绩',
   '体测成绩',
@@ -71,6 +73,7 @@ export const taskInput = z.strictObject({
   exclude: z.array(source).max(12).optional(),
   days: taskFields.days,
   date: day.optional(),
+  semester: semester.optional(),
   depth: taskFields.depth,
   newsPages: taskFields.newsPages,
   keyword: z.string().trim().min(1).max(64).optional(),
@@ -85,6 +88,8 @@ export function compileTask(q: TaskInput) {
   const weekly = has('课表', '学堂待交', '雨课堂', 'OJ')
   const articles = has('清华新闻', '学堂公告')
   checkInput(!q.date || weekly || has('考试安排'), 'date 只用于课表、待交和当日考试。')
+  checkInput(!q.semester || has('学期计划', '考试安排'), 'semester 只限定学期计划和考试安排。')
+  checkInput(!(q.semester && q.date && has('考试安排')), '查考试安排时，date 与 semester 二选一。')
   checkInput(!q.days || weekly, 'days 只用于课表和待交。')
   checkInput(!q.filter || has('学堂待交', '学堂公告', '课件'), 'filter 仅用于网络学堂课名。')
   checkInput(
@@ -105,6 +110,7 @@ export function compileTask(q: TaskInput) {
     excluded,
     range,
     examDate: has('考试安排') ? q.date : undefined,
+    semester: q.semester,
     depth: q.depth ?? 'list',
     keyword: q.keyword,
     filter: q.filter,

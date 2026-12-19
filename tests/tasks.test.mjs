@@ -276,7 +276,7 @@ test('all declared task sources are discoverable locally and invented action ref
   }
   const { ask, tools } = fixture({ read: count, request: count, query: count, portal: { hold: count } })
   const names = tools.one_thu_campus.parameters.properties.sources.items.enum
-  assert.equal(names.length, 29)
+  assert.equal(names.length, 31)
   for (const source of names) {
     const data = await ask({ topic: 'services', scope: 'directory', keyword: source })
     assert.ok(
