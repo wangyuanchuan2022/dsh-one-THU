@@ -97,7 +97,7 @@ Portal.prototype.text=async function(site,path,...args){
 }
 Portal.prototype.json=async function(site,path,signal,options={}){
   if(site==='home' && options.csrf && path.includes('/xnzx/template/more?'))
-    return {object:{dataList:[{bt:'校园讲座',xxid:'test1'},{bt:'校园讲座',xxid:'test2',dwmc_show:'计算机系'}]}}
+    return {object:{dataList:[{bt:'校园活动',xxid:'test1'},{bt:'校园讲座',xxid:'test2',dwmc_show:'计算机系'}]}}
   if(site==='home' && options.csrf && path.endsWith('detail?xxid=test2&preview='))
     return {object:{xxDto:{xxid:'test2',bt:'校园讲座',nr:null,nr_show:'<p>仅限本科生，周四晚七点在六教。</p>'}}}
   if(site==='sport'&&path.endsWith('/reserveRecord'))
@@ -162,11 +162,41 @@ Portal.prototype.json=async function(site,path,signal,options={}){
           assert.match(newsId, /^[0-9a-f]{16}$/)
           name = 'one_thu_campus'
           input = { topic: 'news', newsId }
-        } else {
+        } else if (results.length === 2) {
           const detail = toolText(results[1])
           assert.equal(detail.status, 'ok')
           assert.equal(detail.entries.length, 1)
           assert.equal(detail.entries[0].body, '仅限本科生，周四晚七点在六教。')
+          assert.ok(campus.input_schema.properties.sources.items.enum.includes('清华新闻'))
+          name = 'one_thu_campus'
+          input = {
+            topic: 'task',
+            sources: ['清华新闻', '未完成课组', '校园网'],
+            exclude: ['校园网'],
+            depth: 'body',
+            keyword: '讲座',
+          }
+        } else {
+          const task = toolText(results[2])
+          assert.deepEqual(
+            {
+              status: task.status,
+              completed: task.completed,
+              excluded: task.excluded,
+              missing: task.missing,
+              complete: task.complete,
+            },
+            {
+              status: 'ok',
+              completed: ['清华新闻', '未完成课组'],
+              excluded: ['校园网'],
+              missing: [],
+              complete: true,
+            },
+          )
+          assert.equal(task.results.清华新闻[0].body, '仅限本科生，周四晚七点在六教。')
+          assert.match(JSON.stringify(task.results.未完成课组), /示例计算课组/)
+          assert.doesNotMatch(result, /test1|test2|校园活动/)
           text = '推荐计算机系讲座，限本科生，周四晚七点在六教。'
         }
       } else if (directory) {
@@ -386,11 +416,18 @@ Portal.prototype.json=async function(site,path,signal,options={}){
         return
       }
       if (news) {
-        await input.fill('根据校内资讯正文，推荐适合本科生的计算机系讲座。')
+        await input.fill('根据校内资讯正文，推荐适合本科生的计算机系讲座。对照讲座正文与未完成课组，不查校园网。')
         await input.press('Enter')
         await page.getByText('推荐计算机系讲座，限本科生，周四晚七点在六教。').first().waitFor({ timeout: 60000 })
         await showCompletedCalls()
         assert.equal(await summaries.filter({ hasText: /one_thu_campus news.*已返回/ }).count(), 2)
+        const task = summaries.filter({ hasText: /one_thu_campus task.*已核实 2\/2 项/ }).first()
+        await task.waitFor()
+        await task.click()
+        await page
+          .getByText(/"details": 1/)
+          .first()
+          .waitFor()
         console.log('DSH news list → selected detail → grounded reply verified')
         return
       }

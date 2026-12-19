@@ -22,11 +22,15 @@ import {
 import type { Board } from './board.ts'
 import { eventFacts, identityHint, quality } from './facts.ts'
 
+// This memo belongs to one task only, including failures. The three views
+// must describe the same report, even if the school changes it mid-query.
+export type RecordBatch = { progress?: Promise<string> }
 async function readSheet(
   board: Board,
   name: RecordName,
   q: RecordRequest,
   signal: AbortSignal,
+  batch?: RecordBatch,
 ): Promise<Sheet> {
   const portal = board.courses.portal
   const academic = (path: string) => portal.text('academic', path, signal, { gbk: true })
@@ -39,7 +43,7 @@ async function readSheet(
     case '学分进度':
     case '未完成课组':
     case '方案课程':
-      return progress(await progressPage(), name)
+      return progress(await (batch ? (batch.progress ??= progressPage()) : progressPage()), name)
     case '个人培养方案':
       try {
         return await personalProgram(portal, signal)
@@ -153,6 +157,7 @@ export function pageSheet(
   page = 1,
   filter?: string,
   observedAt = Date.now(),
+  size = 12,
 ): RecordPage {
   const words = filter?.normalize('NFKC').toLowerCase().split(/\s+/) ?? []
   const periods = sheet.columns.indexOf('常规时段')
@@ -186,8 +191,7 @@ export function pageSheet(
           return words.every((w) => line.includes(w))
         })
       : sheet.rows
-  const size = 12,
-    start = (page - 1) * size
+  const start = (page - 1) * size
   checkInput(page === 1 || start < rows.length, '该页超出已读取的结果，请从第 1 页查询。')
   const limit = name === '作业详情' ? 1200 : 160
   const cut = (value: string) => (value.length > limit ? value.slice(0, limit) + '…' : value)
@@ -285,7 +289,12 @@ async function publicPage(
   }
   return pageSheet(onDate(sheet, name, q.date), name, q.page, q.filter, observedAt)
 }
-export async function queryRecords(board: Board, q: RecordRequest, request: AbortSignal) {
+export async function queryRecords(
+  board: Board,
+  q: RecordRequest,
+  request: AbortSignal,
+  batch?: RecordBatch,
+) {
   const name = validateRecord(q)
   const signal = board.sessionSignal(request)
   signal.throwIfAborted()
@@ -295,13 +304,15 @@ export async function queryRecords(board: Board, q: RecordRequest, request: Abor
   // withCourseRead already owns the portal. A second hold would block SSO recovery.
   const release = ['学期计划', '馆藏检索'].includes(name) ? undefined : board.courses.portal.hold()
   try {
-    const sheet = await readSheet(board, name, q, signal)
+    const sheet = await readSheet(board, name, q, signal, batch)
     signal.throwIfAborted()
     return pageSheet(
       onDate(sheet, name, q.date),
       name,
       q.page,
       name === '馆藏检索' || name === '作业详情' || name === '课程库信息' ? undefined : q.filter,
+      Date.now(),
+      batch ? 1200 : 12,
     )
   } finally {
     release?.()

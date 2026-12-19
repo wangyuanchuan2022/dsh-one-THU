@@ -77,6 +77,8 @@ export const campusQuery = z.strictObject({
     .optional()
     .describe('news 列表返回的资讯标识，传入读单篇正文'),
 })
+// Only used by the read-only task executor. Each selected source runs separately.
+export type TaskWindow = { from: string; to: string }
 export type CampusQuery = z.infer<typeof campusQuery>
 type Op = Exclude<CampusQuery['topic'], 'agenda'> | 'schedule' | 'pending' | 'newsDetail'
 export type Read = (op: Op, args: unknown[], operationSignal: AbortSignal) => Promise<any>
@@ -174,7 +176,7 @@ export class Campus {
     this.news.clear()
     this.abort.abort()
   }
-  async query(input: unknown, signal: AbortSignal): Promise<CampusResult> {
+  async query(input: unknown, signal: AbortSignal, taskWindow?: TaskWindow): Promise<CampusResult> {
     const request = campusQuery.parse(input)
     checkInput(!request.newsId || request.topic === 'news', 'newsId 仅用于 news 资讯正文。')
     checkInput(
@@ -235,8 +237,8 @@ export class Campus {
           return calendarResult(request, extra)
         }
         case 'agenda': {
-          const from = request.date ?? beijing(),
-            to = shiftDate(from, 6)
+          const from = taskWindow?.from ?? request.date ?? beijing(),
+            to = taskWindow?.to ?? shiftDate(from, 6)
           result.calendar = schoolWeek(from)
           for (const event of eventsBetween(from, to))
             notes.push('校历 · ' + milestoneDate(event) + ' · ' + event.title)
@@ -301,6 +303,8 @@ export class Campus {
             if (visible.some((event) => event.identity.needsVerification)) notes.push(identityHint)
             return visible
           })
+          // A task requesting only the schedule must not also open Learn.
+          if (taskWindow) break
           await part('网络学堂', async () => {
             const courses = await call('courses')
             if (courses.terms?.length) result.calendar = schoolWeek(from, combineTerms(courses.terms))
@@ -377,7 +381,10 @@ export class Campus {
         case 'notices':
         case 'files': {
           check(request.courseId, '请先用 courses 取得 courseId，再查询课程详情。')
-          const data = await call(request.topic, request.courseId)
+          const data = await call(
+            taskWindow && request.topic === 'homework' ? 'pending' : request.topic,
+            request.courseId,
+          )
           if (data.complete === false) {
             markIncomplete(result, '网络学堂')
             notes.push(
@@ -415,7 +422,12 @@ export class Campus {
         }
         case 'rain':
         case 'oj':
-          entries.push(...(await external(request.topic)))
+          entries.push(
+            ...(await external(
+              request.topic,
+              ...(taskWindow && request.topic === 'rain' ? [taskWindow.from, taskWindow.to] : []),
+            )),
+          )
           break
         case 'card': {
           const card = await call('card')

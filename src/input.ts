@@ -146,7 +146,7 @@ export const mutation = z.strictObject({
   items: z
     .array(
       z.strictObject({
-        ref,
+        ref: ref.describe('必须是查询返回的UUID，禁止自填'),
         flag: courseCategory.optional().describe('依次为必修/限选/任选/体育'),
         rank: z.int().min(1).max(3).optional().describe('志愿1–3'),
       }),

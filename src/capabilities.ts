@@ -1,3 +1,4 @@
+import { taskRoutes } from './task-input.ts'
 import { checkInput, InputError } from './input.ts'
 import {
   datedRecords,
@@ -110,7 +111,8 @@ type Card = { route: string; terms: string[]; record?: RecordName }
 const cards: Card[] = []
 const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
 function add(route: string, words: string, record?: RecordName) {
-  cards.push({ route, record, terms: [...new Set(words.split(/\s+/).filter(Boolean).map(normalize))] })
+  const labels = words + ' ' + (taskRoutes.get(route) ?? '')
+  cards.push({ route, record, terms: [...new Set(labels.split(/\s+/).filter(Boolean).map(normalize))] })
 }
 for (const [group, names] of Object.entries(recordGroups)) {
   for (const name of names) {
@@ -172,10 +174,11 @@ export function discover(keyword: string, page = 1) {
   const offset = (page - 1) * 10
   checkInput(!offset || offset < ranked.length, '目录页码超出范围，请从第 1 页查询。')
   const candidates = ranked.slice(offset, offset + 10).map(({ card }) => {
-    if (!card.record) return { route: card.route }
+    const target = { route: card.route, taskSource: taskRoutes.get(card.route) }
+    if (!card.record) return target
     const spec = recordRegistry.get(card.record)!
     return {
-      route: card.route,
+      ...target,
       required: spec.course ? 'courseId' : spec.filter ? 'filter' : undefined,
       date: spec.date || undefined,
       semester: spec.semester || undefined,
@@ -188,6 +191,6 @@ export function discover(keyword: string, page = 1) {
     total: ranked.length,
     page,
     nextPage: offset + 10 < ranked.length ? page + 1 : undefined,
-    hint: '仅目录，未读记录。records/事项用topic=records加keyword，campus/主题用topic，search/领域/动作用one_thu_search。只看入口到此停止；含混先问，禁止遍历候选。',
+    hint: '仅目录，未读记录。taskSource 可放入 task 的 sources。records/事项用topic=records加keyword，campus/主题用topic，search/领域/动作用one_thu_search。只看入口到此停止；含混先问，禁止遍历候选。',
   }
 }

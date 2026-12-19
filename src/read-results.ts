@@ -4,7 +4,7 @@ import { beijing, libraries, titles, type CampusResult, type Coverage } from './
 import type { CampusQuery } from './campus.ts'
 import type { studyInput } from './read-tools.ts'
 
-type Study = ReturnType<typeof studyInput>
+type Study = Exclude<ReturnType<typeof studyInput>, { topic: 'task' }>
 type Output = Coverage & { nextPage?: number; next?: number; pages?: number }
 
 export function agendaSources(q: { rain?: boolean; oj?: boolean }) {

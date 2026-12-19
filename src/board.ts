@@ -308,12 +308,14 @@ export class Board {
         rest.serviceState = '查询已授权'
       if (view === 'snapshot') {
         check(
-          request.action === 'search' &&
-            (request.area === 'seat' || (request.area === 'sport' && request.summaryOnly)),
-          '仅座位和体育查询支持快照。',
+          (request.action === 'mine' && request.area !== 'course') ||
+            (request.action === 'search' &&
+              (request.area === 'seat' || (request.area === 'sport' && request.summaryOnly))),
+          '仅本人场馆记录、座位和体育查询支持快照。',
         )
         // The combined plan already has the dated agenda. Never carry over a regular weekly timetable.
-        if (request.area === 'sport') return chatPage(options, rest, request).result
+        if (request.area === 'sport' && request.action === 'search')
+          return chatPage(options, rest, request).result
         return { ...rest, rows: options.map((item) => ({ ...item.row, ref: '', actions: [] })) }
       }
       const warningFor = scheduleWarnings(this.schedules.get(owner), request.date)

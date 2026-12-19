@@ -1,3 +1,4 @@
+import { resumeInput, taskFields, taskInput, compileTask } from './task-input.ts'
 import { z } from 'zod'
 import type { Board } from './board.ts'
 import { buildingAt } from './facts.ts'
@@ -18,8 +19,8 @@ import {
 // Keep the public tools small. The combined request is read-only and never issues refs.
 export const campusTool = campusQuery.extend({
   topic: z
-    .enum([...campusQuery.shape.topic.options, 'plan', 'services', 'records'])
-    .describe('按日课表agenda，校历calendar，教务、借阅及办事记录records，课程列表courses，校园新闻news'),
+    .enum([...campusQuery.shape.topic.options, 'plan', 'services', 'records', 'task'])
+    .describe('传sources必须选task，单项教务借阅records，课表agenda，校历calendar，学堂courses，资讯news'),
   filter: z
     .string()
     .trim()
@@ -27,14 +28,14 @@ export const campusTool = campusQuery.extend({
     .max(80)
     .regex(/^[^\p{C}<>]+$/u)
     .optional()
-    .describe('records结果筛选，馆藏检索必填，课程库信息按课名检索教务'),
+    .describe('task填学堂完整课名或全部课程，records结果筛选，馆藏检索必填，课程库信息按课名检索教务'),
   keyword: z
     .string()
     .trim()
     .min(1)
     .max(64)
     .optional()
-    .describe('services 搜 INFO，records 用事项全名或 services 返回的 records 查询词'),
+    .describe('task标题词，services 搜 INFO，records 用事项全名或 services 返回的 records 查询词'),
   refresh: z.boolean().optional().describe('仅公开records刷新'),
   sync: z.boolean().optional().describe('services本人目录/calendar补查学期/部分records校内源'),
   page: campusQuery.shape.page.describe('按 nextPage 翻页，1–100，原条件不变'),
@@ -46,6 +47,7 @@ export const campusTool = campusQuery.extend({
     .describe('notices 列表返回的公告标识，传入查正文'),
   libraries: z.array(libraryId).min(1).max(6).optional().describe('plan分馆1–6个'),
   sport: query.shape.keyword.describe('plan必填，如北体乒乓球'),
+  ...taskFields,
 })
 const noticeInput = campusTool
   .pick({ courseId: true, noticeId: true, page: true })
@@ -94,6 +96,8 @@ export function readExample(input: unknown, study: boolean) {
   if (study) {
     const topic = campusTool.shape.topic.safeParse(value?.topic).data
     switch (topic) {
+      case 'task':
+        return { topic: 'services', scope: 'directory', keyword: '当前借阅' }
       case 'plan':
         return { topic, date: beijing(1), libraries: ['北馆', '西馆'], sport: '北体乒乓球' }
       case 'records':
@@ -191,6 +195,20 @@ export function searchInput(input: unknown) {
 }
 export function studyInput(input: unknown) {
   const topic = (input as { topic?: unknown } | null)?.topic
+  if (topic === 'task') {
+    if (Object.hasOwn(input as object, 'snapshot'))
+      return parse(resumeInput, input, '请原样使用 resume，不混传查询条件。')
+    const data = parse(
+      taskInput,
+      input,
+      'task 需 sources 数组，逐项使用枚举中的来源，不支持“全部”。范围不明先询问。',
+    )
+    return { topic, plan: compileTask(data) } as const
+  }
+  checkInput(
+    !input || typeof input !== 'object' || !Object.hasOwn(input, 'sources'),
+    'sources 只用于 topic=task。只问入口请用 services，不读取业务。',
+  )
   if (topic === 'notices') return parse(noticeInput, input, '先用 courses 取 courseId，再用 notices 查列表。')
   if (topic === 'news') return parse(newsInput, input, 'news 仅用 page 翻页，读单篇加列表返回的 newsId。')
   if (topic === 'plan')

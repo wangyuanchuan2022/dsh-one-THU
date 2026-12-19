@@ -1,36 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
+import { fixture, unused } from './read-fixture.mjs'
 import { lib } from './runtime.mjs'
 
 const date = '2026-12-20'
-const unused = () => assert.fail('unexpected access')
-function fixture({ read = unused, request = unused, portal = {}, query = unused } = {}) {
-  const tools = {}
-  const board = new lib.Board({ portal }, { query })
-  const campus = new lib.Campus(read)
-  lib.register(
-    {
-      effect() {},
-      connection: { fetch: { register() {} } },
-      tools: {
-        register(t) {
-          tools[t.name] = t
-        },
-      },
-      approval: { request },
-    },
-    board,
-    campus,
-  )
-  const owner = {}
-  const ask = async (q, agent = owner, signal = AbortSignal.timeout(5000)) => {
-    const tool = tools[q.area ? 'one_thu_search' : 'one_thu_campus']
-    return JSON.parse(await tool.execute(q, { agent, signal, callId: 'test' }))
-  }
-  return { ask, board, campus }
-}
-
 test('all canonical queries can be discovered offline without fetching data or issuing a ref', async () => {
   const { ask } = fixture({ portal: { hold: unused } })
   for (const keyword of lib.recordNames) {

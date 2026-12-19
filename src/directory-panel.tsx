@@ -304,7 +304,7 @@ export function CampusCall({ tool, phase, block, inspect, load, visit }: ViewPro
     () => (done && !stopped ? parsed(result?.replace(/^Error:\s*/, '')) : undefined),
     [done, stopped, result],
   )
-  const data = !block.isError && topic === 'services' ? value : undefined
+  const data = !block.isError && topic === 'services' && value?.scope !== 'directory' ? value : undefined
   const record =
     !block.isError &&
     topic === 'records' &&
@@ -327,6 +327,12 @@ export function CampusCall({ tool, phase, block, inspect, load, visit }: ViewPro
           ? '失败'
           : '已返回'
   const summary = ['清华校园', [tool, typeof method === 'string' ? method : ''].join(' ').trim(), state]
+  if (topic === 'task' && Array.isArray(value?.completed) && Array.isArray(value.requested)) {
+    summary.push('已核实 ' + value.completed.length + '/' + value.requested.length + ' 项')
+    if (value.pages > 1) summary.push('第 ' + value.page + '/' + value.pages + ' 页')
+    if (Array.isArray(value.missing) && value.missing.length)
+      summary.push('待核对 ' + value.missing.join('、'))
+  }
   if (record)
     summary.push(
       record.source,

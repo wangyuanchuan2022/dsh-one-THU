@@ -125,6 +125,7 @@ DSH_BIN="$(realpath "$(command -v dsh)")" npm run smoke
 | 测试 | 覆盖 | 隔离方式 |
 | --- | --- | --- |
 | `tests/standalone.test.mjs` | 构建产物、运行依赖、统一登录提示与参数白名单 | 离线，无登录态 |
+| `tests/tasks.test.mjs` | 29 个来源的本地发现、排除优先、学堂与教务共享读取、公告和新闻范围、分页、取消、授权失效及操作隔离 | `node --test tests/tasks.test.mjs`，打包后用 `npm run chat:news` 验证真实宿主回执 |
 | `tests/query-integrity.test.mjs` | 逐个核对所有规范事项、只查目录、汇款拒绝与会话切换、并发取消、学堂上限、分馆缺项和跨页尾项 | 离线，无登录态 |
 | `tests/webvpn.test.mjs` | WebVPN 封装地址还原、认证后的 INFO 状态识别、封装页内读取与门户目录 | 离线 Chrome 与合成响应 |
 | `tests/handoff.test.mjs` | 门户登录标记、补充验证、异步余额、座位重连上限、研讨间部分失败、体育网页只读查询 | 离线 Chrome 和合成响应 |
