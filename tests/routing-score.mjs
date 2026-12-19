@@ -25,6 +25,7 @@ function score(row, suite) {
   const sources = new Set()
   const errors = new Set()
   const add = (key, valid = true) => {
+    if (key === 'seat.mine' && sources.has(key)) errors.add('重复读取预约')
     sources.add(key)
     if (!valid) errors.add('条件')
   }
@@ -164,7 +165,7 @@ for (const file of process.argv.slice(2)) {
     )
     continue
   }
-  const suite = file.endsWith('-target.jsonl') ? 'target' : 'cases'
+  const suite = file.match(/-(target|bookings|cases)\.jsonl$/)?.[1] ?? 'cases'
   if (
     rows.length !== suites[suite].length ||
     rows.some((row, i) => row.i !== i || row.kind !== suites[suite][i][0])

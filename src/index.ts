@@ -64,7 +64,9 @@ type Host = {
 const output = { schema: { type: 'string' }, render: (_: unknown, text: string) => [{ type: 'text', text }] }
 // DSH passes this string to the model as one text block. Keep existing fields at the root.
 function toolText(data: object, status: string = readStatus(data)) {
-  const { nextPage, resume, total, matches, cached } = data as {
+  const { page, nextPage, complete, resume, total, matches, cached } = data as {
+    page?: number
+    complete?: boolean
     nextPage?: number
     resume?: object
     total?: number
@@ -79,7 +81,9 @@ function toolText(data: object, status: string = readStatus(data)) {
           resume,
           continuation: resume ? '查全请原样提交 resume。' : '查全请保留原条件，page 取 nextPage。',
         }
-      : {}),
+      : page && page > 1 && complete === false && status === 'ok'
+        ? { continuation: '已到末页。complete 仅指单次返回，须核对同一范围所有页均已取得且无缺项。' }
+        : {}),
     ...(cached ? { cached, freshness: '缓存快照，以 observedAt 为准。' } : {}),
     ...(total === 0 || matches === 0
       ? { emptyHint: status === 'ok' ? '仅表示本次范围内未查到。' : '来源未核实，不能判定为空。' }
@@ -391,7 +395,7 @@ export function register(ctx: Host, board: Board, campus = new Campus(schoolRead
   ctx.tools.register({
     name: 'one_thu_search',
     description:
-      '查场地空闲、我的预约、选课和课程评分。只读，勿索凭据。选课course查课search需semester+keyword，已选课mine、周课表timetable需semester。课程口碑ratings用完整课名keyword，教评加semester，分班加courseCode和section。我的预约action=mine，按馆分别查，仅按nextPage续查，失败勿同参重试。场地action=search必填date。sport体育keyword如北体乒乓球，先summaryOnly=true看整场，排除started，精查去掉summaryOnly并加court+start取ref，勿传end。seat自习座位加library，余量仅快照。space图书馆研讨间按people、durationMinutes、start/end成对筛选，room活动室。sport另有catalog目录/lotteries抽签，room另有drafts。status查门户，login开窗，verify仅course/space。',
+      '查场地空闲、我的预约、选课和课程评分。只读，勿索凭据。选课course查课search需semester+keyword，已选课mine、周课表timetable需semester。课程口碑ratings用完整课名keyword，教评加semester，分班加courseCode和section。我的预约action=mine，勿逐馆查，仅按nextPage续查，失败勿同参重试。场地action=search必填date。sport体育keyword如北体乒乓球，先summaryOnly=true看整场，排除started，精查去掉summaryOnly并加court+start取ref，勿传end。seat自习余座加library，仅快照。space图书馆研讨间按people、durationMinutes、start/end成对筛选，room活动室。sport另有catalog目录/lotteries抽签，room另有drafts。status查门户，login开窗，verify仅course/space。',
     parameters: toolSchema(query),
     output,
     async execute(args: unknown, exec: Execution) {

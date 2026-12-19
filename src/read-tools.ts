@@ -193,6 +193,12 @@ function parse<S extends z.ZodRawShape>(schema: z.ZodObject<S>, value: unknown, 
 }
 export function searchInput(input: unknown) {
   const q = parse(query, input)
+  if (q.area === 'seat' && q.action === 'mine') {
+    checkInput(
+      Object.keys(q).every((key) => ['area', 'action', 'page'].includes(key)),
+      'seat/mine 查本人预约列表，不按馆或日期查询。请去掉 library、date 等筛选字段，仅可加 page。勿逐馆重查。',
+    )
+  }
   const missing: string[] = []
   if (q.area === 'course' && ['mine', 'timetable', 'search'].includes(q.action) && !q.semester)
     missing.push('semester')
@@ -331,14 +337,16 @@ export function noticeResult(result: CampusResult, noticeId?: string, page = 1) 
 
 export function newsResult(result: CampusResult, newsId?: string, page = 1) {
   if (newsId) return bodyPage(result, page, '信息门户')
+  const nextPage = result.entries.length === 20 ? page + 1 : undefined
   return {
     ...result,
     page,
     contentScope: 'headlines',
     total: result.entries.length,
-    nextPage: result.entries.length === 20 ? page + 1 : undefined,
+    nextPage,
     hint: result.entries.length
-      ? '推荐前用 topic=news 加候选 newsId 逐篇读正文，正文从第 1 页开始。'
+      ? '推荐前用 topic=news 加候选 newsId 逐篇读正文，正文从第 1 页开始。' +
+        (nextPage ? '未翻完时注明实际浏览的标题页范围。' : '')
       : undefined,
   }
 }

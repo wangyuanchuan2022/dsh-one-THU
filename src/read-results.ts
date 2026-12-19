@@ -40,6 +40,12 @@ export function coverage(q: Study | Query, data: object, status: string) {
   }
   return {
     requested,
+    ...('area' in q && q.area === 'seat' && q.action === 'mine'
+      ? { recordScope: '校方个人座位预约列表，不分馆，勿逐馆重查。' }
+      : {}),
+    ...('topic' in q && q.topic === 'courses'
+      ? { recordScope: '网络学堂课程。核对教务已选课用 one_thu_search 的 course/mine 加 semester。' }
+      : {}),
     completed: requested.filter((source) => !missing.has(source)),
     missing: [...missing],
     complete: status === 'ok' && !missing.size && !next && page === 1,

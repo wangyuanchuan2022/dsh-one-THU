@@ -430,13 +430,18 @@ export function project(request: Query, data: any): Search {
   } else {
     const space = request.area === 'space'
     const filtered = space && (request.people || request.start || request.durationMinutes || request.limit)
+    const rooms = recordsSchema.parse(data.rooms)
     let unknown = 0
-    for (const room of recordsSchema.parse(data.rooms)) {
+    let inRange = 0
+    for (const room of rooms) {
       const min = count(room.minUser),
         max = count(room.maxUser)
       const known = min !== undefined && min > 0 && max !== undefined && max >= min
       if (space && !known) unknown++
-      if (space && request.people && (!known || request.people < min! || request.people > max!)) continue
+      if (space && request.people) {
+        if (!known || request.people < min! || request.people > max!) continue
+        inRange++
+      }
       const slots = space
         ? z
             .array(z.string())
@@ -507,6 +512,17 @@ export function project(request: Query, data: any): Search {
           ? '已按含本人共 ' + request.people + ' 人筛选。'
           : '推荐前须按含本人的总人数核对上下限。') +
         '空闲不代表本人具备预约资格，若校方提示绑定邮箱须先处理。'
+      if (!options.length && request.people) {
+        context.capacityCheck = {
+          people: request.people,
+          inRange,
+          outOfRange: rooms.length - inRange - unknown,
+          unknown,
+        }
+        message += inRange
+          ? '已读房间有符合人数的，但未找到满足时段和连续时长的空闲。'
+          : '已读房间中未确认有符合人数的，缩短时段无助于核实。勿自行增减人数。'
+      }
       if (data.needsEmail) {
         context.serviceState = '待本人验证'
         message = emailPrompt + message

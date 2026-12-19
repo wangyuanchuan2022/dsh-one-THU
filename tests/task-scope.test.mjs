@@ -63,6 +63,19 @@ test('12 sources are allowed, window is explicit and does not apply to other rec
 })
 const articles = (page) =>
   Array.from({ length: 20 }, (_, i) => ({ id: i ? 'n' + page + '-' + i : 'pin', name: '标题' + i }))
+test('single news page discloses headline scope without fetching more pages', async () => {
+  const calls = []
+  const { ask } = fixture({
+    read: async (op, [page]) => {
+      calls.push([op, page])
+      return articles(page)
+    },
+  })
+  const result = await ask({ topic: 'news' })
+  assert.equal(result.nextPage, 2)
+  assert.match(result.hint, /newsId.*实际浏览的标题页范围/)
+  assert.deepEqual(calls, [['news', 1]])
+})
 test('newsPages reads bounded lists, deduplicates pins and resumes a snapshot without more network requests', async () => {
   const calls = []
   const { ask } = fixture({
@@ -91,6 +104,8 @@ test('newsPages reads bounded lists, deduplicates pins and resumes a snapshot wi
     assert.equal(part.contentScope, 'headlines')
     items.push(...part.entries)
   }
+  assert.equal(part.complete, false)
+  assert.match(part.continuation, /末页/)
   assert.equal(items.length, 96)
   assert.equal(new Set(items.map((e) => e.newsId)).size, 96)
   assert.deepEqual(

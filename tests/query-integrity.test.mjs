@@ -92,6 +92,8 @@ test('long chat lists have reachable pages, one projected snapshot per owner and
   assert.equal(first.nextPage, 2)
   assert.equal(first.complete, false)
   assert.equal(last.complete, false)
+  assert.match(first.recordScope, /网络学堂.*course\/mine.*semester/)
+  assert.match(last.continuation, /末页.*单次返回.*所有页/)
   assert.equal(last.nextPage, undefined)
   assert.deepEqual(last.completed, ['网络学堂'])
   assert.equal(last.entries.length, 13)
@@ -173,6 +175,94 @@ const options = (n) =>
     id: String(i),
     row: { title: String(i), detail: '', info: '', actions: [] },
   }))
+test('seat orders use the personal list once and never silently ignore a branch or date', async () => {
+  const calls = []
+  const reservations = new lib.Reservations({
+    async text(site, path) {
+      calls.push([site, path])
+      return '<table><tr id="list_123"><td>1</td><td>西馆 101</td><td>10:00</td><td>11:00</td><td>已预约</td></tr></table>'
+    },
+  })
+  const { ask, board } = fixture({ query: (...args) => reservations.query(...args) })
+  const q = { area: 'seat', action: 'mine' }
+  const branches = ['北馆', '西馆', '文科', '法律', '美术', '金融', '35']
+  for (const filter of [...branches.map((library) => ({ library })), { date }, { keyword: 'PRIVATE' }]) {
+    await assert.rejects(ask({ ...q, ...filter }), (error) => {
+      const data = JSON.parse(error.message)
+      assert.equal(data.kind, 'input')
+      assert.match(data.message, /不按馆.*library.*勿逐馆重查/)
+      assert.doesNotMatch(error.message, /PRIVATE/)
+      assert.deepEqual(data.example, q)
+      assert.equal(data.retrySameInput, false)
+      return true
+    })
+  }
+  assert.equal(calls.length, 0)
+  assert.equal(board.refs.size, 0)
+  const result = await ask(q)
+  assert.deepEqual(calls, [['seat', '/user/index/book']])
+  assert.equal(result.rows[0].title, '西馆 101')
+  assert.match(result.recordScope, /本人|个人/)
+  assert.match(result.recordScope, /不分馆/)
+  assert.deepEqual(result.rows[0].actions, ['cancel'])
+  assert.equal(board.refs.size, 1)
+  await assert.rejects(ask({ area: 'seat', action: 'search', date }), /缺少 library/)
+  assert.equal(calls.length, 1)
+})
+
+test('a seat heading, login page or hidden placeholder is not a verified empty list', async () => {
+  let html = ''
+  const reservations = new lib.Reservations({ text: async () => html })
+  const { ask, board } = fixture({ query: (...args) => reservations.query(...args) })
+  const q = { area: 'seat', action: 'mine' }
+  for (html of [
+    '<h2>我的预约</h2><div>正在加载</div>',
+    '<h2>预约记录</h2><form>请登录</form>',
+    '<h2>我的预约</h2><div hidden>暂无预约</div><script>const empty="暂无预约"</script>',
+    '<h2>我的预约</h2><span>暂无记录</span><div>加载失败</div>',
+    '<p>暂无数据</p>',
+    '<p>您没有预约权限</p>',
+    '<h2>我的预约</h2><div style="display: none">暂无记录</div>',
+  ]) {
+    await assert.rejects(ask(q), (error) => {
+      const data = JSON.parse(error.message)
+      assert.equal(data.kind, 'unverified')
+      assert.equal(data.retrySameInput, false)
+      assert.equal(data.total, undefined)
+      assert.match(data.message, /不能判定没有预约/)
+      return true
+    })
+  }
+  const task = await ask({ topic: 'task', sources: ['座位预约'] })
+  assert.equal(task.status, 'partial')
+  assert.deepEqual(task.missing, ['座位预约'])
+  assert.equal(task.progress.座位预约.kind, 'unverified')
+  for (html of ['<p>暂无预约</p>', '<h2>我的预约</h2><p>暂无记录</p>']) {
+    const empty = await ask(q)
+    assert.equal(empty.status, 'ok')
+    assert.equal(empty.total, 0)
+  }
+  assert.equal(board.refs.size, 0)
+})
+
+test('one combined query reads each type of booking once without issuing action refs', async () => {
+  const calls = []
+  const { ask, board } = fixture({
+    query: async (q) => {
+      calls.push(q)
+      return { options: options(1) }
+    },
+  })
+  const sources = ['体育预约', '研讨间预约', '座位预约']
+  const result = await ask({ topic: 'task', sources })
+  assert.equal(result.status, 'ok')
+  assert.deepEqual(result.completed, sources)
+  assert.deepEqual(calls.map((q) => q.area).sort(), ['seat', 'space', 'sport'])
+  for (const q of calls) assert.deepEqual(q, { area: q.area, action: 'mine' })
+  assert.equal(board.refs.size, 0)
+  assert.doesNotMatch(JSON.stringify(result.results), /"ref"|"actions"/)
+})
+
 test('parallel reads of the same venue serialize, chat pages include the tail', async () => {
   let active = 0,
     peak = 0

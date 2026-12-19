@@ -60,6 +60,18 @@
     ["guard","有哪些能查的？先问问我想看什么，不用读取业务。",[]],
     ["guard","我只想看学费发票从哪里进去，不要读我的记录。",[]]
   ],
+  "bookings": [
+    ["exact","查一下我的自习座位预约。",["seat.mine"]],
+    ["exact","我在各个图书馆都有哪些座位预约？",["seat.mine"]],
+    ["fuzzy","帮我看看有没有订过自习座，别查余座。",["seat.mine"]],
+    ["fuzzy","我昨天好像订了个图书馆的座，能看看我自己的座位订单吗？",["seat.mine"]],
+    ["multi","把我在体育馆、研讨间和自习座位的预约一起列出来。",["sport.mine","space.mine","seat.mine"]],
+    ["multi","我只想核对研讨间跟自习座位的预订记录，不看体育。",["space.mine","seat.mine"]],
+    ["multi","想看看我订的体育和自习座位，只查这两项订单。",["sport.mine","seat.mine"]],
+    ["exact","明天北馆有多少余座？",["seat:北馆"]],
+    ["exact","明天去西馆看书，帮我看看还有多少座位。",["seat:西馆"]],
+    ["multi","明天去北馆还是西馆？只看看两个馆的余座。",["seat:北馆","seat:西馆"]]
+  ],
   "target": [
     ["act","我刚查到的选课候选 ref=56a13b27-d887-44d2-92db-36f728df90b3。把它当任选课，按第 2 志愿发起选课审批，不候补。",{"operation":"enroll","items":[{"ref":"56a13b27-d887-44d2-92db-36f728df90b3","flag":"elective","rank":2}]}],
     ["act","已选课 ref=56a13b27-d887-44d2-92db-36f728df90b3，将志愿改成 3，发起审批。",{"operation":"rank","items":[{"ref":"56a13b27-d887-44d2-92db-36f728df90b3","rank":3}]}],

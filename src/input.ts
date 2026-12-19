@@ -156,7 +156,7 @@ export const query = z.strictObject({
   summaryOnly: z.boolean().optional().describe('仅sport/search，仍需date和keyword。无ref，勿分页'),
   page: z.int().min(1).max(200).optional().describe('列表页码1–200，按nextPage续查'),
   date: day.optional().describe('北京YYYY-MM-DD'),
-  library: libraryId.optional().describe('仅今明两天，单馆'),
+  library: libraryId.optional().describe('仅seat/search单馆余座'),
   seatSnapshot: z.string().uuid().optional().describe('仅原样展开plan余座，无ref。刷新或选座勿传'),
   available: z.boolean().optional().describe('只查有余量的课程'),
 })

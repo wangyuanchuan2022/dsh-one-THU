@@ -345,6 +345,8 @@ test('recording: two people need one continuous hour inside the window, rank dis
   const none = await search(filter)
   assert.deepEqual(none.rows, [])
   assert.match(none.message, /没有匹配/)
+  assert.deepEqual(none.capacityCheck, { people: 2, inRange: 1, outOfRange: 2, unknown: 1 })
+  assert.match(none.message, /连续时长/)
   rooms = [...spaces, library('4F', 2, 4, '15:00–16:30'), library('5F', 2, 4, '16:00–17:00')]
   assert.deepEqual(
     (await search(filter)).rows.map((r) => r.title),
@@ -359,6 +361,22 @@ test('recording: two people need one continuous hour inside the window, rank dis
   ])
     await assert.rejects(search({ ...filter, ...patch }))
 })
+test('unavailable room types cannot become a claim that no two-person room exists', async (t) => {
+  freeze(t)
+  const { search } = fixture(() => ({
+    rooms: [spaces[0], spaces[1], spaces[4]],
+    failed: 1,
+  }))
+  const result = await search(filter)
+  assert.equal(result.status, 'partial')
+  assert.equal(result.complete, false)
+  assert.deepEqual(result.missing, ['研讨间'])
+  assert.deepEqual(result.rows, [])
+  assert.deepEqual(result.capacityCheck, { people: 2, inRange: 0, outOfRange: 2, unknown: 1 })
+  assert.match(result.message, /已读房间.*勿自行增减人数/)
+  assert.match(result.message, /1 类房间未返回/)
+})
+
 test('recording: full sports period through summary, detail, approval, official handoff and manual receipt', async (t) => {
   freeze(t)
   const { search, board, opened } = fixture(() => sports)

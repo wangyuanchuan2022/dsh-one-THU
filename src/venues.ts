@@ -68,10 +68,25 @@ export function seatBookings(html: string) {
       check(space && start && end, '未能核对座位预约记录。')
       return { id: key($(row).attr('id')?.slice(5)), no, space, start, end, status }
     })
-  check(
-    bookings.length || /暂无预约|我的预约|预约记录/.test($('body').text() || $.root().text()),
-    '座位预约记录不可用，请检查校园登录。',
-  )
+  if (!bookings.length) {
+    // A page heading, loading shell or hidden empty-state template cannot prove zero bookings.
+    $('script,style,template,noscript,[hidden],[aria-hidden=true],.hidden').remove()
+    $('[style]')
+      .filter((_, el) => /display\s*:\s*none|visibility\s*:\s*hidden/i.test($(el).attr('style') ?? ''))
+      .remove()
+    const text = ($('body').text() || $.root().text()).replace(/\s+/g, '')
+    const isList = /我的预约|预约记录/.test(text)
+    const empty = (value: string) =>
+      /^(?:您)?(?:当前|目前)?(?:暂无|尚无|没有)(?:座位)?预约(?:记录|信息)?[！!。]?$/.test(value) ||
+      (isList && /^暂无(?:记录|数据)[！!。]?$/.test(value))
+    const marker =
+      empty(text) ||
+      $('td,div,p,li,span')
+        .toArray()
+        .some((el) => empty($(el).text().replace(/\s+/g, '')))
+    if (!marker || /请先?登录|正在加载|加载失败|查询失败/.test(text))
+      throw new UnverifiedList('座位系统未显示可核对的预约记录或空列表提示。不能判定没有预约，勿逐馆重查。')
+  }
   return { bookings }
 }
 
