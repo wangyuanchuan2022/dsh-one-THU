@@ -199,6 +199,7 @@ test('sports page reads the scene list without choosing a slot or providing canc
   t.after(() => browser.close())
   const ctx = await browser.newContext({ offline: true, serviceWorkers: 'block' })
   const page = await ctx.newPage()
+  const date = lib.beijing(1) // Keep request and fixture on the same day across midnight.
   const paths = []
   await ctx.route('**/*', async (route) => {
     const path = new URL(route.request().url()).pathname
@@ -221,7 +222,7 @@ test('sports page reads the scene list without choosing a slot or providing canc
               sceneUuid: 'one',
               sessionVo: [
                 {
-                  beginDate: lib.beijing(1),
+                  beginDate: date,
                   beginTime: '08:00',
                   endTime: '09:00',
                   reserveStatus: { reserveStatus: 'Y' },
@@ -247,7 +248,7 @@ test('sports page reads the scene list without choosing a slot or providing canc
   })
   const s = AbortSignal.timeout(15000)
   const query = await reservations.query(
-    { area: 'sport', action: 'search', keyword: '羽毛球', date: lib.beijing(1) },
+    { area: 'sport', action: 'search', keyword: '羽毛球', date },
     s,
   )
   assert.deepEqual(

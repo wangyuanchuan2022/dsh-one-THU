@@ -29,6 +29,7 @@ import { beijingIso, route, type ReadTiming, type Result } from './shared.ts'
 import {
   config,
   failureKind,
+  numberRange,
   InputError,
   InvalidAction,
   check,
@@ -466,13 +467,20 @@ export function register(ctx: Host, board: Board, campus = new Campus(schoolRead
       const intent = mutation.safeParse(args)
       if (!intent.success) {
         const fields = intent.error.issues.map((issue) => issue.path.join('.')).filter(Boolean)
+        const range =
+          (fields.some((key) => key.endsWith('.rank'))
+            ? numberRange('rank', mutation.shape.items.element.shape.rank)
+            : '') +
+          (fields.includes('participants') ? numberRange('participants', mutation.shape.participants) : '')
         throw toolError(
           'one_thu_action',
           new InputError(
             (fields.length
               ? '请核对操作字段 ' + [...new Set(fields)].join('、') + '。'
               : '请删除未知字段。') +
-              'operation 取自 actions，items 为对象数组，每项含本次查询的 ref。flag、rank 放在项内，预约时间放在顶层。',
+              (range
+                ? range + '超限请询问，勿代改志愿或人数。'
+                : 'operation 取自 actions，items 为对象数组，每项含本次查询的 ref。flag、rank 放在项内，预约时间放在顶层。'),
           ),
           timer,
         )

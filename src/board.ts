@@ -482,7 +482,15 @@ export class Board {
         'reference',
         '目标不存在或已过期。请在当前对话按原条件重查，核对同一目标后使用新 ref，勿沿用旧引用。',
       )
-      check(target.option.row.actions.includes(operation), '此记录不支持该操作。')
+      const allowedActions = target.option.row.actions
+      checkInput(
+        allowedActions.includes(operation),
+        '此记录不支持该操作。' +
+          (operation === 'open' && allowedActions.includes('sport')
+            ? '体育场次用 sport 打开官网，open 仅用于自习选座。'
+            : '请核对该目标最新查询结果中的 actions。') +
+          '请先核对本人意图，勿自动改用其他操作。',
+      )
       checkInput(
         operation !== 'enroll' || (flag && rank),
         'enroll 的 items 每项都需 ref、flag 和 rank，类别不明请询问本人。',

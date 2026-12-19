@@ -18,6 +18,8 @@ await build({
       'reservations',
       'courses',
       'campus',
+      'read-tools',
+      'capabilities',
       'week',
       'portal',
       'handoff',

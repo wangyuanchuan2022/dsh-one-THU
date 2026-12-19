@@ -7,6 +7,7 @@ import { beijing, titles, semester, type CampusResult } from './shared.ts'
 import { agendaSources, branchLabel } from './read-results.ts'
 import {
   checkInput,
+  numberRange,
   day,
   clockSchema,
   libraryId,
@@ -109,6 +110,7 @@ export function readLabel(input: unknown, study: boolean) {
 export function readExample(input: unknown, study: boolean) {
   const value = input as Record<string, unknown> | null
   if (study) {
+    if (value?.topic === 'exam') return { topic: 'records', keyword: '考试安排', date: beijing() }
     const topic = campusTool.shape.topic.safeParse(value?.topic).data
     switch (topic) {
       case 'task': {
@@ -181,10 +183,11 @@ function parse<S extends z.ZodRawShape>(schema: z.ZodObject<S>, value: unknown, 
     if (typeof key === 'string' && Object.hasOwn(schema.shape, key)) fields.add(key)
   }
   const hint = fields.size ? '字段 ' + [...fields].join('、') : '参数，删除不适用字段'
+  const ranges = [...fields].map((key) => numberRange(key, schema.shape[key])).join('')
   const formats = [
     fields.has('date') ? 'date 需有效北京日期 YYYY-MM-DD。' : '',
     fields.has('courseId') ? 'courseId 用 courses 返回的字符串。' : '',
-    fields.has('page') ? 'page 用 1–' + (Object.hasOwn(schema.shape, 'area') ? 200 : 100) + ' 的整数。' : '',
+    ranges && ranges + '超限请询问，勿擅自改成示例值。',
   ]
   throw new InputError('请核对' + hint + '。' + formats.join('') + help)
 }
@@ -222,6 +225,7 @@ export function searchInput(input: unknown) {
 }
 export function studyInput(input: unknown) {
   const topic = (input as { topic?: unknown } | null)?.topic
+  checkInput(topic !== 'exam', '考试用 records 加 keyword=考试安排。按日沿用用户日期，按学期传 semester，二选一。')
   if (topic === 'task') {
     if (Object.hasOwn(input as object, 'snapshot'))
       return parse(resumeInput, input, '请原样使用 resume，不混传查询条件。')

@@ -182,7 +182,7 @@ export const mutation = z.strictObject({
     .optional()
     .describe('研讨间其他成员学号'),
   organizer: field.optional(),
-  participants: z.int().positive().max(1000).optional(),
+  participants: z.int().min(1).max(1000).optional(),
   subject: field.optional(),
   usage: field.optional(),
   type: z.enum(activities).optional(),
@@ -196,6 +196,17 @@ export const config = z.strictObject({
   queryTimeoutMs: z.int().min(5000).max(300000).default(90000),
 })
 export type Settings = z.infer<typeof config>
+// Only call with schema-owned field names. Never include the rejected value.
+export function numberRange(key: string, field: unknown) {
+  const rule = field instanceof z.ZodOptional ? field.unwrap() : field
+  if (!(rule instanceof z.ZodNumber) || rule.minValue == null || rule.maxValue == null) return ''
+  const range = key + ' 用 ' + rule.minValue + '–' + rule.maxValue + (rule.isInt ? ' 的整数。' : ' 的数值。')
+  if (key === 'people') return '请先向本人确认人数，并说明房间容量未知，尚未查询。仅接口校验要求 ' + range
+  if (key === 'participants')
+    return range + '这是接口的参数范围，尚未查询房间容量，请勿推断场地人数限制。'
+  if (key === 'durationMinutes') return range + '仅限查询参数，实际可预约时长待核实。'
+  return range
+}
 export function toolSchema(schema: z.ZodType) {
   const full = z.toJSONSchema(schema, { target: 'draft-7', io: 'input' })
   // DSH supports a subset of JSON Schema. Full validation happens again at the service boundary.
@@ -205,6 +216,8 @@ export function toolSchema(schema: z.ZodType) {
         '$schema',
         'pattern',
         'format',
+        'exclusiveMinimum',
+        'exclusiveMaximum',
         'minimum',
         'maximum',
         'minLength',
