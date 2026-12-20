@@ -20,18 +20,29 @@ export async function exams(
   signal: AbortSignal,
   date?: string,
   semester?: string,
+  examThrough?: string,
 ): Promise<Sheet> {
   const term = semester ? publishedTerms.find((t) => t.semester === semester) : schoolWeek(beijing()).term
   const first = date ?? term?.first,
-    last = date ?? term?.last
+    last = examThrough ?? date ?? term?.last
   check(first && last, '没有已核对的学期边界，请用 date 查询考试日期。')
+  check(
+    !examThrough ||
+      (date && !semester && day.safeParse(last).success && last >= date &&
+        Date.parse(last) - Date.parse(date) <= 6 * 86_400_000),
+    '考试范围须从指定日期起连续 1–7 天。',
+  )
   const windows: string[][] = []
   const read = schoolReader(portal)
   // Long ranges can return a JSP timeout instead of the requested JSONP.
   for (let start = first; start <= last; start = shiftDate(start, 42)) {
     signal.throwIfAborted()
-    const through = shiftDate(start, 41)
-    windows.push([start, through < last ? through : last])
+    const through = date ? last : shiftDate(start, 41)
+    if (through >= last) {
+      windows.push([start, last])
+      break
+    }
+    windows.push([start, through])
   }
   const load = async (window: string[]) => {
     const chunk: ReturnType<typeof import('./school.ts').schoolSchedule> = await read('schedule', window, signal)
@@ -39,9 +50,9 @@ export async function exams(
       chunk.every((r) => r.courseName && day.safeParse(r.date).success),
       '校方日历字段不完整，无法确认考试。',
     )
-    // A one-day request can return a wider calendar. Validate before narrowing the response.
+    // A bounded request can return a wider calendar. Validate before narrowing the response.
     return chunk.filter((row) => {
-      if (row.category.trim() !== '考试' || (date && row.date !== date)) return false
+      if (row.category.trim() !== '考试' || (date && (row.date < first || row.date > last))) return false
       check(row.date >= first && row.date <= last, '教务返回了未知的考试日期，请核对。')
       return true
     })

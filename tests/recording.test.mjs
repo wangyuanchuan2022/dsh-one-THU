@@ -175,6 +175,9 @@ test('building aliases, dated classrooms and recurrent IDs agree across tools wi
   const query = { topic: 'classrooms', building: '六教', date }
   const rooms = await study(query)
   assert.equal(rooms.entries.length, 1)
+  assert.deepEqual(rooms.periodTimes[3], { start: '13:30', end: '15:05' })
+  const third = await study({ ...query, period: 3 })
+  assert.deepEqual(third.periodTimes, { 3: rooms.periodTimes[3] })
   assert.notEqual(rooms.entries[0].buildingInfo.id, event.buildingInfo.id)
   assert.equal(lib.sameBuilding(room, '六教'), false)
   assert.equal(lib.sameBuilding(room, '蒙民伟楼(艺教) 201'), true)

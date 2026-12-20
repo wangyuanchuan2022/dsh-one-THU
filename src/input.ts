@@ -3,6 +3,8 @@ import { activities, titles, courseCategories, operations, libraries } from './s
 
 export class Notice extends Error {}
 export class InputError extends Notice {}
+export class StaleNewsId extends InputError {}
+export class SessionChanging extends Notice {}
 export class InvalidAction extends Notice {
   constructor(
     readonly stage: 'reference' | 'confirmation',

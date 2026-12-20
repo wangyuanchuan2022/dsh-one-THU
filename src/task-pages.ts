@@ -68,9 +68,13 @@ export class TaskReport {
     const pages = this.pages.length
     const nextPage = page < pages ? page + 1 : undefined
     const news = this.progress.清华新闻
+    const entries = this.pages[page - 1].清华新闻 ?? []
     const content = asNewsList
       ? {
-          entries: this.pages[page - 1].清华新闻 ?? [],
+          entries,
+          rowCount: entries.length,
+          pageScope: 'pagesRead 是门户已读页数，pages 是本地标题分页。' +
+            (nextPage ? '原样提交 resume（task）读取同一快照剩余标题，不重新访问门户。' : '已到本地快照末页。'),
           total: news?.count,
           pagesRead: news?.pagesRead,
           contentScope: 'headlines',

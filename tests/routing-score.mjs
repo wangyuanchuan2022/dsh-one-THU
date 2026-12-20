@@ -47,7 +47,9 @@ function score(row, suite) {
     }
     if (q.topic === 'task') {
       if (!q.plan) throw Error('unexpected resume')
-      for (const source of q.plan.requested) record(topics.get(source) ?? source, q.plan.examDate)
+      // All exam cases in this corpus ask for a single day.
+      const examDay = q.plan.examCoverage?.to === q.plan.examDate ? q.plan.examDate : undefined
+      for (const source of q.plan.requested) record(topics.get(source) ?? source, examDay)
       if (q.plan.range) {
         if (gold.includes('agenda') && raw.date !== date) errors.add('课表日期')
         if (

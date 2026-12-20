@@ -117,8 +117,11 @@ export type Sheet = Coverage & {
   rows: string[][]
   note: string
   summary?: Record<string, string | number>
+  summaryUnits?: Record<string, string>
 }
 export type RecordPage = Sheet & {
+  rowCount?: number
+  completedGroupNames?: string[]
   quality?: ReturnType<typeof import('./facts.ts').quality>
   events?: ReturnType<typeof import('./facts.ts').eventFacts>[]
   name: RecordName

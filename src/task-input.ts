@@ -79,6 +79,7 @@ export const taskFields = {
     .max(7)
     .optional()
     .describe('仅task的' + windowLabel + '，1–7天默认7，不限定考试和其他记录'),
+  examDays: z.int().min(1).max(7).optional().describe('仅task考试安排，须传date，含当天1–7天，默认仅该日'),
   depth: z.enum(['list', 'body']).optional().describe('正文加标题keyword'),
   newsPages: z
     .int()
@@ -98,6 +99,7 @@ export const taskInput = z.strictObject({
   sources: taskFields.sources.unwrap(),
   exclude: z.array(source).max(maxSources).optional(),
   days: taskFields.days,
+  examDays: taskFields.examDays,
   date: day.optional(),
   semester: semester.optional(),
   depth: taskFields.depth,
@@ -129,6 +131,7 @@ function schemaProblems(raw: Record<string, unknown>, issues: z.core.$ZodIssue[]
       const format: Record<string, string> = {
         date: 'YYYY-MM-DD',
         days: '1–7 的整数',
+        examDays: '1–7 的整数',
         newsPages: '1–5 的整数',
         semester: '如 2026-2027-1',
       }
@@ -156,9 +159,11 @@ export function compileTask(input: unknown, asNewsList = false) {
   const articles = has('清华新闻', '学堂公告')
   if (parsed.success && !requested.length) problems.add('排除后没有来源，请先询问要查哪些事项。')
   if (requested.length) {
+    if (raw.examDays !== undefined && (!has('考试安排') || !raw.date || raw.semester))
+      problems.add('examDays 仅用于考试安排，须传 date 且不传 semester。')
     if (raw.date && !weekly && !has('考试安排'))
-      problems.add('date 仅限' + windowLabel + '和当日考试安排。其他记录不能按此日期筛选。')
-    if (raw.days && !weekly) problems.add('days 仅限' + windowLabel + '。考试和其他记录不支持天数。')
+      problems.add('date 仅限' + windowLabel + '和考试安排。其他记录不能按此日期筛选。')
+    if (raw.days && !weekly) problems.add('days 仅限' + windowLabel + '。考试范围用 date 和 examDays，其他记录不支持天数。')
     if (raw.semester && !has('学期计划', '考试安排')) problems.add('semester 只限定学期计划和考试安排。')
     if (raw.semester && raw.date && has('考试安排')) problems.add('查考试安排时，date 与 semester 二选一。')
     if (raw.filter && !has('学堂待交', '学堂公告', '课件')) problems.add('filter 仅用于网络学堂课名。')
@@ -174,13 +179,17 @@ export function compileTask(input: unknown, asNewsList = false) {
   const from = q.date ?? beijing()
   const range = weekly ? { from, to: shiftDate(from, (q.days ?? 7) - 1) } : undefined
   checkInput(!range || day.safeParse(range.to).success, '日期范围超出支持的年份。')
+  const examDate = has('考试安排') ? q.date : undefined
+  const examThrough = examDate ? shiftDate(examDate, (q.examDays ?? 1) - 1) : undefined
+  checkInput(!examThrough || day.safeParse(examThrough).success, '考试范围超出支持的年份。')
   return {
     requested,
     excluded,
     asNewsList,
     range,
     windowSources: weekly ? selectedWindow : undefined,
-    examDate: has('考试安排') ? q.date : undefined,
+    examDate,
+    examCoverage: examDate && examThrough ? { from: examDate, to: examThrough } : undefined,
     semester: q.semester,
     depth: q.depth ?? 'list',
     keyword: q.keyword,

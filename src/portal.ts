@@ -17,7 +17,7 @@ import type { Service } from './directory.ts'
 import type { SportService } from './shared.ts'
 import { sportsPage, openSport, openSportService, type CourtTarget, type VenueTiming } from './sports-page.ts'
 import type { Query } from './input.ts'
-import { check, LoginRequired, Notice, type Settings } from './input.ts'
+import { check, LoginRequired, Notice, SessionChanging, type Settings } from './input.ts'
 
 // Links and endpoints are fixed by the host. Tools never take URLs or session data.
 export const sites = {
@@ -255,7 +255,7 @@ export class Portal {
   }
   // Cover the entire read/preview/commit, including gaps between site calls.
   hold() {
-    check(!this.closing && !this.switching, '校园会话正在切换，请稍后再试。')
+    if (this.closing || this.switching) throw new SessionChanging('校园会话正在切换，请稍后再试。')
     this.users++
     return () => {
       this.users--
@@ -582,7 +582,7 @@ export class Portal {
     return page.getByText(bindEmail).filter({ visible: true }).first().isVisible()
   }
   async login(signal: AbortSignal, remember = false, autoLogin = true) {
-    check(!this.closing && !this.switching, '校园会话正在切换，请稍后再试。')
+    if (this.closing || this.switching) throw new SessionChanging('校园会话正在切换，请稍后再试。')
     let expired = false
     if (!this.active) {
       // A saved profile can re-enter the protected dashboard without a visible window.

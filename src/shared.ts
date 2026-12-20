@@ -74,6 +74,7 @@ export type Row = {
   detail: string
   info: string
   actions: Op[]
+  rawAvailable?: { start: string; end: string }
   minPeople?: number
   maxPeople?: number
   floor?: string
@@ -121,6 +122,7 @@ export function markIncomplete(result: Coverage, source: string) {
   if (!labels.includes(source)) labels.push(source)
 }
 export type CampusResult = Coverage & {
+  periodTimes?: Record<number, { start: string; end: string }>
   courseScan?: { candidates: number; checked: number; skipped: number }
   scheduleIncomplete?: boolean
   calendar?: SchoolWeek
@@ -150,6 +152,7 @@ export type Ratings = {
   name: string
   code?: string
   semester?: string
+  officialIssue?: 'semester_required' | 'course_code_required' | 'service_unavailable' | 'unverified'
   official: (Score & { highPercent: number; counts: number[] })[]
   community: (Score & { department: string; communityId: string })[]
   notes: string[]
@@ -164,6 +167,13 @@ export type SportPeriod = {
   scheduleConflict?: boolean
 }
 export type Result = Coverage & {
+  spaceScope?: {
+    failedTypes: number
+    availability: 'requestIntersection' | 'reported'
+    noMatchReason?: 'capacity' | 'time' | 'unverified' | 'empty'
+    capacityRanges?: { min: number; max: number; count: number }[]
+    guidance?: string
+  }
   capacityCheck?: { people: number; inRange: number; outOfRange: number; unknown: number }
   seatSnapshot?: string
   refExpiresAt?: string
@@ -204,6 +214,15 @@ export function approvalDeadline(timestamp: number) {
   return '确认截止（北京时间）' + beijingIso(timestamp).replace('T', ' ') + '，超时请重新核对并确认。'
 }
 
+// Regular Beijing bell times, in minutes. Individual classes and special schedules can differ.
+export const classPeriods = [
+  [480, 575],
+  [590, 735],
+  [810, 905],
+  [920, 1015],
+  [1025, 1120],
+  [1160, 1305],
+] as const
 export function formatClock(minutes: number) {
   return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0')
 }

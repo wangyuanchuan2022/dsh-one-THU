@@ -75,6 +75,7 @@ test('official and community results fail independently and remain read-only in 
         schoolCalls++
         assert.equal(site, 'course')
         assert.match(url, /^\/xkBks\.xgpg_xspjyxkt\.do\?cm=xgpg_qbkcmycdzb/)
+        if (mode === 'http') throw new lib.Notice('学校未确认请求（HTTP 500）')
         if (mode === 'unavailable') throw new lib.Notice('学校未开放')
         if (mode === 'html')
           return (
@@ -184,7 +185,15 @@ test('official and community results fail independently and remain read-only in 
   await assert.rejects(run({ ...q, area: 'seat' }))
   await assert.rejects(run({ ...q, courseCode: '1&kch=2' }))
   await assert.rejects(run({ ...q, action: 'mine' }))
+  assert.equal(data.officialIssue, 'unverified')
+  mode = 'http'
+  const http = JSON.parse(await tools.one_thu_search.execute(q, { agent: {}, signal: s }))
+  assert.equal(http.officialIssue, 'service_unavailable')
+  assert.equal(http.community.length, 3)
   const before = schoolCalls
+  courses.query = async () => ({ rows: [] })
+  assert.equal((await run({ ...q, courseCode: undefined })).ratings.officialIssue, 'course_code_required')
+  assert.equal((await run({ ...q, semester: undefined })).ratings.officialIssue, 'semester_required')
   assert.equal((await run({ ...q, semester: undefined })).ratings.community.length, 3)
   assert.equal(schoolCalls, before)
 })

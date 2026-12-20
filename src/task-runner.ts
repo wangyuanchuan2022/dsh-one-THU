@@ -44,7 +44,7 @@ function checkSource(state: Progress, result: CampusResult) {
 export async function runTask(plan: TaskPlan, read: Readers, parent: AbortSignal) {
   const report = new TaskReport(plan)
   const signal = AbortSignal.any([parent, AbortSignal.timeout(180000)])
-  const batch: RecordBatch = {}
+  const batch: RecordBatch = { examThrough: plan.examCoverage?.to }
   let courses: Promise<CampusResult> | undefined
   let loginRequired = false
   function failed(state: Progress, error: unknown, context = '') {
@@ -217,7 +217,7 @@ export async function runTask(plan: TaskPlan, read: Readers, parent: AbortSignal
       }
       return
     }
-    const { rows, events, rowIds, next, page, ...meta } = await read.records(
+    const { rows, events, rowIds, next, page, rowCount, ...meta } = await read.records(
       {
         topic: 'records',
         keyword: source,
@@ -227,6 +227,8 @@ export async function runTask(plan: TaskPlan, read: Readers, parent: AbortSignal
       signal,
       batch,
     )
+    if (source === '考试安排' && plan.range && plan.examCoverage && plan.examCoverage.to !== plan.range.to)
+      state.notes.push('考试只覆盖 scope.examCoverage。days 不限定考试，查多天请用 date 和 examDays。')
     if (meta.countsOnly) incomplete(state, '门户仅提供分系统数量，未取得逐项明细。')
     else if (next || meta.incompleteSources?.length) incomplete(state, '仅取得部分记录，请单查核对。')
     state.meta = meta

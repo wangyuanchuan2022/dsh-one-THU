@@ -1,4 +1,4 @@
-import { resumeInput, taskFields, compileTask } from './task-input.ts'
+import { reservationAreas, resumeInput, taskFields, compileTask } from './task-input.ts'
 import { z } from 'zod'
 import type { Board } from './board.ts'
 import { buildingAt } from './facts.ts'
@@ -114,6 +114,9 @@ export function readExample(input: unknown, study: boolean) {
     const topic = campusTool.shape.topic.safeParse(value?.topic).data
     switch (topic) {
       case 'task': {
+        const sources = taskFields.sources.safeParse(value?.sources).data
+        if (sources?.length && !value?.exclude && sources.every((name) => Object.hasOwn(reservationAreas, name)))
+          return { topic, sources: [...new Set(sources)] }
         const first = Array.isArray(value?.sources) ? value.sources[0] : undefined
         const source = taskFields.sources.unwrap().element.safeParse(first)
         return { topic: 'services', scope: 'directory', keyword: source.data ?? '学堂待交' }

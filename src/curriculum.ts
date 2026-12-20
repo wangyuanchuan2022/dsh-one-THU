@@ -117,18 +117,21 @@ export function progress(html: string, view: '学分进度' | '未完成课组' 
   }
   const detail = view === '方案课程'
   check(groups.length && (!detail || courses.length), noRows)
+  summary['已完成课组'] = groups.filter((r) => r[2] === '完成').length
   summary['未完成课组'] = groups.filter((r) => r[2] === '未完成').length
   summary['待核对课组'] = groups.filter((r) => r[2] === '待核对').length
   return {
     source: '教务 · 培养方案完成情况',
     incompleteSources: skipped ? ['培养方案完成情况'] : undefined,
     summary,
+    summaryUnits: Object.fromEntries(Object.keys(summary).map((key) => [key, key.endsWith('课组') ? '组' : '学分'])),
     columns: detail
       ? [...courseColumns, '修读状态', '课组状态']
       : ['属性', '课组', '课组状态', '要求学分', '已认学分', '差学分', '要求门数', '已修门数', '差门数'],
     rows: detail ? courses : view === '未完成课组' ? groups.filter((r) => r[2] !== '完成') : groups,
     note:
       (skipped ? '有 ' + skipped + ' 行格式不明，结果可能不全。' : '') +
+      (detail ? '' : '按完整课组名和课组状态逐行核对。学分不能推算课程门数或名称，明细查方案课程。') +
       '总学分按校方原值，课组可能重叠，缺口不可相加。空白表示未知。在修不计作已通过，未修选项不一定必修，不判定毕业资格。',
   }
 }

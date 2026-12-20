@@ -433,11 +433,20 @@ export function project(request: Query, data: any): Search {
     const rooms = recordsSchema.parse(data.rooms)
     let unknown = 0
     let inRange = 0
+    const ranges = new Map<string, { min: number; max: number; count: number }>()
     for (const room of rooms) {
       const min = count(room.minUser),
         max = count(room.maxUser)
       const known = min !== undefined && min > 0 && max !== undefined && max >= min
-      if (space && !known) unknown++
+      if (space) {
+        if (!known) unknown++
+        else {
+          const key = min + '-' + max
+          const range = ranges.get(key)
+          if (range) range.count++
+          else ranges.set(key, { min, max, count: 1 })
+        }
+      }
       if (space && request.people) {
         if (!known || request.people < min! || request.people > max!) continue
         inRange++
@@ -479,6 +488,9 @@ export function project(request: Query, data: any): Search {
             info: request.date + ' · ' + start + ' – ' + end,
             actions: space && data.needsEmail ? [] : ['reserve'],
             ...(space && known ? { minPeople: min, maxPeople: max } : {}),
+            ...(space && (start !== pair[0] || end !== pair[1])
+              ? { rawAvailable: { start: pair[0], end: pair[1] } }
+              : {}),
             start,
             end,
           },
@@ -512,6 +524,20 @@ export function project(request: Query, data: any): Search {
           ? '已按含本人共 ' + request.people + ' 人筛选。'
           : '推荐前须按含本人的总人数核对上下限。') +
         '空闲不代表本人具备预约资格，若校方提示绑定邮箱须先处理。'
+      const scope: NonNullable<Result['spaceScope']> = {
+        failedTypes: data.failed ?? 0,
+        availability: request.start ? 'requestIntersection' : 'reported',
+      }
+      if (!options.length) {
+        if (!rooms.length) scope.noMatchReason = data.failed || data.partial ? 'unverified' : 'empty'
+        else if (!request.people || inRange) scope.noMatchReason = 'time'
+        else scope.noMatchReason = unknown ? 'unverified' : 'capacity'
+        if (ranges.size && ranges.size <= 12) scope.capacityRanges = [...ranges.values()]
+      }
+      if (scope.failedTypes || data.partial) {
+        scope.guidance = '仅统计已读房间。换人数或时段不能补齐缺失类型。勿移除原条件推断有房。'
+      }
+      context.spaceScope = scope
       if (!options.length && request.people) {
         context.capacityCheck = {
           people: request.people,

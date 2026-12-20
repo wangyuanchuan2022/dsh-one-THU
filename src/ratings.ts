@@ -1,6 +1,6 @@
 import { load } from 'cheerio/slim'
 import type { Courses } from './courses.ts'
-import { check, message, type Query } from './input.ts'
+import { check, Notice, message, type Query } from './input.ts'
 import type { Ratings, Row } from './shared.ts'
 
 const publicIndex = 'https://thubook.help/data/with_comment_index.json'
@@ -226,8 +226,10 @@ export class RatingsReader {
     const teacher = await this.instructor(courses, owner, request, signal)
     let code = request.courseCode
     const notes: string[] = []
+    let officialIssue: Ratings['officialIssue']
     const official = async () => {
       if (!semester) {
+        officialIssue = 'semester_required'
         notes.push('查询官方教评还需提供学期。')
         return []
       }
@@ -239,7 +241,10 @@ export class RatingsReader {
         const codes = new Set(
           result.rows?.filter((row) => key(row.title) === key(name)).map((row) => row.course!.code),
         )
-        check(codes.size === 1 && (result.pages ?? 1) === 1, '请查课后提供准确的 courseCode 以核对官方教评。')
+        if (codes.size !== 1 || (result.pages ?? 1) !== 1) {
+          officialIssue = 'course_code_required'
+          throw new Notice('请查课后提供准确的 courseCode 以核对官方教评。')
+        }
         code = [...codes][0]
       }
       check(/^(?!0000)\d{6,12}$/.test(code), '该课号不支持校内本科教评查询。')
@@ -258,7 +263,11 @@ export class RatingsReader {
     }
     const [school, publicData] = await Promise.allSettled([official(), communityRatings(name, signal)])
     signal.throwIfAborted()
-    if (school.status === 'rejected') notes.push('官方教评不可用。' + message(school.reason))
+    if (school.status === 'rejected') {
+      const reason = message(school.reason)
+      officialIssue ??= /HTTP 5\d\d\b/.test(reason) ? 'service_unavailable' : 'unverified'
+      notes.push('官方教评不可用。' + reason)
+    }
     if (publicData.status === 'rejected') notes.push('社区评分暂时无法读取，请稍后再查。')
     else if (!publicData.value.length) notes.push('社区暂无同名课程评分。')
     const ratings: Ratings = {
@@ -267,6 +276,7 @@ export class RatingsReader {
       section: request.section,
       code,
       semester,
+      officialIssue,
       official: school.status === 'fulfilled' ? forInstructor(school.value, teacher, '校方教评', notes) : [],
       community:
         publicData.status === 'fulfilled' ? forInstructor(publicData.value, teacher, '社区', notes) : [],

@@ -11,11 +11,12 @@ import {
   quality,
   type MeterSample,
 } from './facts.ts'
-import { beijing, beijingIso, markIncomplete, type CampusEntry, type CampusResult } from './shared.ts'
+import { beijing, beijingIso, classPeriods, formatClock, markIncomplete, type CampusEntry, type CampusResult } from './shared.ts'
 import {
   recordsSchema,
   check,
   checkInput,
+  StaleNewsId,
   day,
   semester,
   LoginRequired,
@@ -55,7 +56,7 @@ export const campusQuery = z.strictObject({
   date: day
     .optional()
     .describe(
-      '北京YYYY-MM-DD。task仅课表、学堂待交、雨课堂、OJ和当日考试安排。另用于agenda/calendar/plan/classrooms及指定records',
+      '北京YYYY-MM-DD。task仅课表、学堂待交、雨课堂、OJ和考试安排。另用于agenda/calendar/plan/classrooms及指定records',
     ),
   semester: semester
     .optional()
@@ -539,7 +540,7 @@ export class Campus {
         case 'news': {
           if (request.newsId) {
             const selected = this.news.get(request.newsId)
-            checkInput(selected, '资讯标识已失效，请重新查询 news 列表并使用返回的 newsId。')
+            if (!selected) throw new StaleNewsId('资讯标识已失效。重查覆盖原题目的 news 列表，核对标题，仅用新列表返回的 newsId。')
             const { body, bodyIssue, attachments, bodySource, bodyMethod } = await call(
               'newsDetail',
               selected.id,
@@ -625,12 +626,18 @@ export class Campus {
             )
             notes.push(request.date + ' 已核对第 ' + week + ' 周，周' + '一二三四五六日'[weekday - 1] + '。')
           }
+          const periods = request.period ? [request.period] : classPeriods.map((_, i) => i + 1)
+          result.periodTimes = Object.fromEntries(periods.map((p) => {
+            const [start, end] = classPeriods[p - 1]
+            return [p, { start: formatClock(start), end: formatClock(end) }]
+          }))
+          notes.push('periodTimes 是常规大节时间（北京时间），仅核对指定楼和时段，未定位用户或计算距离。')
           for (const room of recordsSchema.parse(timetable.classroomStates)) {
-            check(room.status?.length === 42, '无法识别教室占用状态。')
+            check(room.status?.length === 7 * classPeriods.length, '无法识别教室占用状态。')
             for (let i = 0; i < 7; i++) {
               if (weekday && weekday !== i + 1) continue
-              const slots = [1, 2, 3, 4, 5, 6].filter(
-                (p) => (!request.period || request.period === p) && room.status[i * 6 + p - 1] === 5,
+              const slots = periods.filter(
+                (p) => room.status[i * classPeriods.length + p - 1] === 5,
               )
               if (slots.length)
                 entries.push({

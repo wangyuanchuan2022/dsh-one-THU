@@ -2,6 +2,7 @@ import { load } from 'cheerio/slim'
 import iconv from 'iconv-lite'
 import { check, ServiceClosed, courseFormCodes, type Query, type Choice } from './input.ts'
 import {
+  classPeriods,
   courseCategories,
   rankName,
   type Course,
@@ -15,18 +16,10 @@ import type { Portal } from './portal.ts'
 
 const catalog = '/xkBks.vxkBksJxjhBs.do'
 const registration = '/xkBks.vxkBksXkbBs.do'
-const clock = [
-  [480, 575],
-  [590, 735],
-  [810, 905],
-  [920, 1015],
-  [1025, 1120],
-  [1160, 1305],
-]
 export function periods(time: string): Span[] {
   const result = new Map<number, Span>()
   for (const match of time.matchAll(/(?:^|[^0-9])([1-7])\s*[-—–]\s*([1-6])\s*[(（][^)）]*[)）]/g)) {
-    const [begin, end] = clock[Number(match[2]) - 1]
+    const [begin, end] = classPeriods[Number(match[2]) - 1]
     result.set(+match[1] * 1440 + begin, { day: +match[1], begin, end })
   }
   for (const match of time.matchAll(

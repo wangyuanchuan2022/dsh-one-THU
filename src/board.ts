@@ -5,6 +5,7 @@ import { type Reservations, type Option } from './reservations.ts'
 import {
   approvalDeadline,
   expiresAt,
+  clockMinutes,
   courseCategories,
   operations,
   overlaps,
@@ -288,6 +289,15 @@ export class Board {
         (!request.start && !request.end) || (request.start && request.end && request.start < request.end),
         '研讨间 start 和 end 须同时填写，且起点早于终点。',
       )
+      if (request.start && request.end) {
+        const windowMinutes = clockMinutes(request.end) - clockMinutes(request.start)
+        const minimum = Math.max(30, request.durationMinutes ?? 30)
+        checkInput(
+          windowMinutes >= minimum,
+          '研讨间窗口仅 ' + windowMinutes + ' 分钟，不足连续 ' + minimum +
+            ' 分钟。请核对 start、end、durationMinutes，不能扣除转场后缩短用户确认的时长。',
+        )
+      }
     }
     checkInput(request.action !== 'timetable' || request.area === 'course', '仅课程支持周课表。')
     checkInput(request.action !== 'lotteries' || request.area === 'sport', '仅体育场馆支持抽签。')

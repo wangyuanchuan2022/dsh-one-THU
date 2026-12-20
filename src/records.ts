@@ -25,7 +25,7 @@ import { eventFacts, identityHint, quality } from './facts.ts'
 
 // This memo belongs to one task only, including failures. The three views
 // must describe the same report, even if the school changes it mid-query.
-export type RecordBatch = { progress?: Promise<string> }
+export type RecordBatch = { progress?: Promise<string>; examThrough?: string }
 async function readSheet(
   board: Board,
   name: RecordName,
@@ -115,7 +115,7 @@ async function readSheet(
     case '全部成绩':
       return transcript(await academic('/cj.cjCjbAll.do?m=bks_cjdcx&cjdlx=zw&flag=di1'))
     case '考试安排':
-      return exams(portal, signal, q.date, q.semester)
+      return exams(portal, signal, q.date, q.semester, batch?.examThrough)
     case '倒计时':
       return countdown(
         await portal.json('home', '/b/info/gxfw_fg/common/deadline/list', signal, { csrf: true }),
@@ -222,6 +222,13 @@ export function pageSheet(
     }
     markIncomplete(sheet, name)
   }
+  // Copy only exact, visible, unambiguous names. Never infer completion from credit totals.
+  let completedGroupNames: string[] | undefined
+  if (name === '学分进度' && !sheet.incompleteSources?.length) {
+    const names = new Set(visible.filter((r) => r[2] === '完成').map((r) => r[1]))
+    for (const row of sheet.rows) if (row[2] !== '完成') names.delete(row[1])
+    if (names.size <= 24) completedGroupNames = [...names]
+  }
   const ids = sheet.rowIds
   return {
     ...sheet,
@@ -237,6 +244,8 @@ export function pageSheet(
     name,
     observedAt: new Date(observedAt).toISOString(),
     matches: rows.length,
+    rowCount: visible.length,
+    completedGroupNames,
     ...(rows.length > size ? { pages: Math.ceil(rows.length / size) } : {}),
     page,
     rows: visible.map((row) => row.map(cut)),
