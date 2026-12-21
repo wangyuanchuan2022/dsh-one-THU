@@ -1,6 +1,6 @@
 {
   "name": "dsh-one-thu",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "在 DeepSeek Harness 对话和侧栏中统一办理清华选课、场馆预约，查询学习日程与校园生活服务。",
   "type": "module",
   "main": "./dist/index.js",
